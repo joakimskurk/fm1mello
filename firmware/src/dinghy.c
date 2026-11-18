@@ -222,7 +222,8 @@ static void sync_audio_config(void)
 static bool seed_first_press; /* AUTO: the first press still to come */
 static uint16_t seed_now;     /* the SEED taken */
 #ifndef DINGHY_HOST
-static uint32_t seed_save_ms; /* SEED turned: saved at this time (0: nothing to save) */
+static uint32_t
+    seed_save_ms; /* the platform's settings changed: saved from this time, once all is still (0: none) */
 #endif
 static uint32_t seed_tick(void) /* a press's time, as fine as the clock counts */
 {
@@ -441,8 +442,7 @@ pass: /* the loop's body, once a call */
             mello_ui_set_cores(&ui, cpu1_state, ui.second_core);   /* (given up: GAVE UP) */
         if (ui.second_core != (plat_settings.second_core != 0u)) { /* CORE 2 turned: for the next power-on */
             plat_settings.second_core = ui.second_core;
-            settings_save(&plat_settings, sizeof plat_settings); /* (~50 ms: the flash sector's erase) */
-            seed_save_ms = 0u;                                   /* (SEED went with it) */
+            seed_save_ms = fm1_ms ? fm1_ms : 1u; /* (saved once all is still: settings_save, below) */
         }
 #endif
 #ifdef SEED_LIVE
@@ -465,8 +465,13 @@ pass: /* the loop's body, once a call */
         }
 #endif
 #ifndef DINGHY_HOST
-        if (seed_save_ms && (int32_t)(fm1_ms - seed_save_ms) >= 0) {
-            settings_save(&plat_settings, sizeof plat_settings);
+        /* The settings (CORE 2, SEED) saved only once the sequencer stands and nothing sounds, as the project is
+         * (0.5-f139): the sector's erase holds every interrupt off for ~50 ms, a hole in the sound while it plays.
+         * (The second core is never in the flash then: its job ends inside the render, parts_finish, so between
+         * blocks, where this runs, it waits in RAM.) */
+        if (seed_save_ms && (int32_t)(fm1_ms - seed_save_ms) >= 0 && !mt.running &&
+            mello_audio_is_silent(&audio)) {
+            settings_save(&plat_settings, sizeof plat_settings); /* (~50 ms: the flash sector's erase) */
             seed_save_ms = 0u;
         }
 #endif

@@ -2554,6 +2554,14 @@ SYSTEM. autoo soom standard".
   and again by the first press's time, as the chip's register and TIMER4 do on the FM-1. A SEED number lasts as long
   as the page (nothing saves it there). The host build (screens, mirror, tests) stays as it was. The player's wasm in
   Node: the same word, the same rolls; another, others (two RNDMZR taps, the screen's hash).
+- **The settings saved only when all is still (0.5-f139)**: on a real FM-1 at last (2026-11-19) the product owner
+  heard glitches and crackle and passed on a checklist for the second core; one of its points held here. CORE 2
+  saved the platform's settings the moment it was switched, SEED 2 s after its last detent, playing or not, and the
+  sector's erase holds every interrupt off for ~50 ms: a hole in the sound. Both now wait until the sequencer stands
+  and nothing sounds, as the project's autosave does. (The rest of that checklist was there already: the supplies
+  raised to M-VAVE's before the second core starts, fm1_supplies_stock; the UC25HQ80 flash's JEDEC ID 0xB36014
+  among the ones the driver takes, fm1_flash_map.h; CORE 2 ON/OFF; a late or wrong job leaves one core, not a fault;
+  and the second core is never in the flash while core 0 writes it, its job ending inside the render.)
 
 ## Engineering process decisions
 
