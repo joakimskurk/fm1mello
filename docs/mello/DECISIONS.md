@@ -2563,6 +2563,31 @@ SYSTEM. autoo soom standard".
   among the ones the driver takes, fm1_flash_map.h; CORE 2 ON/OFF; a late or wrong job leaves one core, not a fault;
   and the second core is never in the flash while core 0 writes it, its job ending inside the render.)
 
+## On a real FM-1 (2026-11-19)
+
+The product owner flashed the pushed build (f138) on an FM-1 at last: glitches when changing pages, the screen black
+for some milliseconds, stutter, crackle, "generally very strange". fm1-emu had the default project at 41..43% of a
+block on one core (CORE 2 is OFF on a new FM-1), 27..31% and 29% on two; it counts instructions and models neither
+the flash's cache nor the clock, so the chip may well be heavier than it says. Then: "look at the latest versions of
+SLOOP and the rest we build on, and optimise from the bottom first" (2026-11-23). Dinghy (ea1b6bf) and SLOOP
+(bac9c05, 2.8.5) had nothing newer than what is here; Felucca's BSP (hugelton/felucca-bsp) had, and so had X0X:
+
+- **The clock (0.5-f140)**: the FM-1's CPU runs at 360 MHz under M-VAVE's boot loader and at 320 MHz under
+  m-bootloader, everything 11% slower and the LCD's SPI and the UARTs' clock (set for 60 MHz) at 53 MHz (felucca-bsp
+  fm1_clock.h, measured on FM-1s with X0X's debug build). Taken whole (hal/fm1_clock.h, Charles Vestal, MPL-2.0):
+  at power-on, after the rescue's check, from RAM with the interrupts off and before the LCD, the UARTs, the second
+  core and the audio, PLL1 and the system clock are set to M-VAVE's own if they are not (fm1_clock_stock); nothing
+  changes on an FM-1 already at 360. GLOBAL > SYSTEM shows the clock under CORE 1 (in gold when the start had to set
+  it, "MHZ?" if it did not read back). fm1-emu boots and plays it as before (its clock is fixed).
+- **Not taken yet, to measure first on the FM-1**: (1) felucca-bsp's docs/CPU.md: at 360 MHz a 32x32 -> 64-bit
+  multiply inlined among 16-bit loads now and then leaves a register a bit off (bit 23), found in an AAC decoder;
+  out-of-line multiplies cured it at a cost. The audio here has many such products beside 16-bit lines; a wrong bit
+  in a sample would be a click. (2) The flash's code runs through an instruction cache of 32 KiB that both cores
+  share; the render, the parts' job and the reverb are more than that. M-VAVE's firmware takes 7 of the 8 data
+  cache ways as 28 KiB of RAM (felucca-bsp fm1_cache_ram.h), room for the hottest code. (3) fm1_perf.h's counters
+  (cycles, and the cycles spent waiting for instruction fetches) would say which of these it is; whether they are
+  safe while the app runs is not known.
+
 ## Engineering process decisions
 
 - GitHub repo state is the durable source of truth between chats.

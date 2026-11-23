@@ -149,6 +149,9 @@ typedef struct {
         second_core; /* GLOBAL > SYSTEM's CORE 2: the switch; the platform saves it, the next power-on uses it */
     uint16_t
         seed; /* GLOBAL > SYSTEM's SEED: 0 AUTO, 1..MELLO_SEED_MAX that number's; dinghy.c takes and saves it */
+    uint16_t
+        clock_mhz; /* mello_ui_set_clock: the CPU's clock (0: not known, the host) and whether it was set */
+    int8_t clock_set;    /* (0 it was so at power-on, 1 set to it then, -1 set and not read back) */
     uint16_t held_black; /* HOME: the black keys held now (bit = B0..B10), for the strip's names */
     /* PERFORM (G4, ROADMAP F4): B5 PERF tapped opens it until PERF or a page button (1), held while held (2); the
      * white keys are then 16 performance actions on every part */
@@ -321,7 +324,8 @@ void mello_ui_set_audio_load2(MelloUi *ui, uint16_t permille);
  * for the next power-on. The host keeps OFF, one core. */
 enum { MELLO_UI_CORE_OFF, MELLO_UI_CORE_NO_REPLY, MELLO_UI_CORE_GAVE_UP, MELLO_UI_CORE_ON };
 void mello_ui_set_cores(MelloUi *ui, uint8_t cores, bool second_core);
-void mello_ui_set_seed(MelloUi *ui, uint16_t seed); /* (dinghy.c, at power-on: the saved SEED) */
+void mello_ui_set_seed(MelloUi *ui, uint16_t seed);             /* (dinghy.c, at power-on: the saved SEED) */
+void mello_ui_set_clock(MelloUi *ui, uint16_t mhz, int8_t set); /* (dinghy.c, at power-on: the CPU's clock) */
 /* What modulation does to each MelloModDest now (MelloAudio.mod_view): the value rows' second thumbs (ROADMAP F14). */
 void mello_ui_set_mod_view(MelloUi *ui, const int16_t *view);
 void mello_ui_input(MelloUi *ui, uint32_t now_us, uint32_t now_ms, uint32_t pressed_buttons,

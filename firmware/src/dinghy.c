@@ -333,6 +333,8 @@ static void app_main(void)
     mello_ui_set_mod_view(&ui, audio.mod_view); /* F14: the second thumbs */
 #ifndef DINGHY_HOST
     mello_ui_set_cores(&ui, cpu1_state, plat_settings.second_core != 0u); /* GLOBAL > SYSTEM (platform.c) */
+    mello_ui_set_clock(&ui, (uint16_t)(fm1_clock_khz() / 1000u),
+                       plat_clock); /* (platform.c: 360 MHz, set or not) */
     mello_ui_set_seed(&ui, plat_settings.seed);
     seed_take(ui.seed); /* (a saved number past the range is AUTO: mello_ui_set_seed) */
     plat_settings.seed = ui.seed;

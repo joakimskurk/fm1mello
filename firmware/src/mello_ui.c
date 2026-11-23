@@ -4282,6 +4282,12 @@ void mello_ui_set_cores(MelloUi *ui, uint8_t cores, bool second_core)
     ui->second_core = second_core;
     if (ui->page == MELLO_UI_GLOBAL) ui->dirty |= MELLO_UI_DIRTY_ALL;
 }
+void mello_ui_set_clock(MelloUi *ui, uint16_t mhz, int8_t set)
+{
+    if (!ui) return;
+    ui->clock_mhz = mhz, ui->clock_set = set;
+    if (ui->page == MELLO_UI_GLOBAL) ui->dirty |= MELLO_UI_DIRTY_BODY;
+}
 void mello_ui_set_seed(MelloUi *ui, uint16_t seed)
 {
     if (!ui) return;
@@ -7756,7 +7762,8 @@ static void pic_frame(const MelloUiDrawOps *o, int16_t x, int16_t y, int16_t w, 
     o->fill(o->ctx, (int16_t)(x + w - 2), y, 2, h, c);
 }
 static void pic_cores(const MelloUiDrawOps *o, int16_t x, int16_t y, int16_t w, int16_t h, bool second_runs,
-                      bool pending_on, bool pending_off, const char *failed, uint16_t col, uint16_t dim)
+                      bool pending_on, bool pending_off, const char *failed, const char *clock,
+                      uint16_t clock_col, uint16_t col, uint16_t dim)
 {
     int16_t bw = (int16_t)(w * 3 / 8), bh = (int16_t)(h - 18), x0 = (int16_t)(x + w / 12),
             x1 = (int16_t)(x + w - w / 12 - bw);
@@ -7767,6 +7774,7 @@ static void pic_cores(const MelloUiDrawOps *o, int16_t x, int16_t y, int16_t w, 
     o->text(o->ctx, x0, (int16_t)(y + bh / 2 - 6), bw, 0, "CORE 1", col, 1);
     o->text(o->ctx, x1, (int16_t)(y + bh / 2 - 6), bw, 0, "CORE 2", c1, 1);
     if (failed) o->text(o->ctx, x1, (int16_t)(y + bh / 2 + 10), bw, 0, failed, UI_GOLD, 1);
+    if (clock) o->text(o->ctx, x0, (int16_t)(y + bh / 2 + 10), bw, 0, clock, clock_col, 1); /* its clock */
     if ((pending_on || pending_off) && bh < h)
         o->text(o->ctx, x, (int16_t)(y + h - 14), w, 0,
                 pending_on ? "ON AT NEXT POWER-ON" : "OFF AT NEXT POWER-ON", UI_GOLD, 1);
@@ -7900,11 +7908,14 @@ static void draw_layer_picture(MelloUi *ui, const MelloUiDrawOps *o, int16_t x, 
             break; /* GROOVE: the odd ones late */
         case 3u: { /* SYSTEM: the cores; what CORE 2 will do at the next power-on */
             bool runs = ui->cores == MELLO_UI_CORE_ON, asked = ui->cores != MELLO_UI_CORE_OFF;
+            char mhz[12] = {0};
+            if (ui->clock_mhz) /* the CPU's clock under CORE 1: gold when the start had to set it, or could not */
+                (void)copy_s(put_u32(mhz, ui->clock_mhz), ui->clock_set < 0 ? " MHZ?" : " MHZ");
             pic_cores(o, x, y, w, h, runs, ui->second_core && !asked, !ui->second_core && asked,
                       ui->cores == MELLO_UI_CORE_NO_REPLY  ? "NO REPLY"
                       : ui->cores == MELLO_UI_CORE_GAVE_UP ? "GAVE UP"
                                                            : 0,
-                      accent, dim);
+                      mhz[0] ? mhz : 0, ui->clock_set ? UI_GOLD : dim, accent, dim);
         } break;
         default: break;
         }

@@ -41,6 +41,7 @@ enum { ENC_SELECT = 0, ENC_ALGORITHM = 1, ENC_KNOB1 = 2, ENC_KNOB2 = 3, ENC_KNOB
 #include <stdint.h>
 #include "fm1_time.h"
 #include "fm1_rand.h"                             /* the chip's random register: SEED AUTO (dinghy.c) */
+#include "fm1_clock.h"                            /* the system clock at M-VAVE's 360 MHz (felucca-bsp) */
 #include "fm1_sys.h"
 #include "fm1_irq.h"
 #include "fm1_guard.h"
@@ -224,6 +225,7 @@ static struct {
     uint16_t seed; /* GLOBAL > SYSTEM's SEED (dinghy.c): 0 AUTO, else that number (was spare, 0: AUTO) */
 } plat_settings;
 static uint8_t cpu1_state = CPU1_OFF;
+static int8_t plat_clock; /* fm1_clock_stock at power-on: 0 at 360 MHz already, 1 set to it, -1 not (fm1_cstart) */
 static uint32_t cpu1_timeouts;                 /* jobs core 1 did not finish in time, or read wrong */
 static volatile uint32_t cpu1_test_out;
 
@@ -453,6 +455,12 @@ void fm1_cstart(void)
     fm1_boot.p3_rst = (uint8_t)p3;
     if (boot_mode == BOOT_RECOVERY || recovery_key())
         recovery_main();                        /* OCT- at power-on: the USB rescue */
+    /* The system clock as M-VAVE's boot loader leaves it, 360 MHz, whichever boot loader started us: under
+     * m-bootloader it is 320 MHz, the CPU 11 % slower and the LCD's SPI and the UARTs' clock (set for 60 MHz) 53 MHz
+     * (felucca-bsp fm1_clock.h). From RAM (.ram_text is copied), the interrupts still off, before the LCD, the UARTs,
+     * the second core and the audio; the rescue above is left as it was. 0 it was so, 1 set, -1 set and not read back
+     * (GLOBAL > SYSTEM shows which). */
+    plat_clock = (int8_t)fm1_clock_stock();
     jedec = FL_FAR(fl_jedec_ram)();             /* (one read: FL_JEDEC_OK names its argument twice) */
     flash_ok = FL_JEDEC_OK(jedec);
     ota_boot_cleanup();
