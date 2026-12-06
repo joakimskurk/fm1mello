@@ -8,8 +8,8 @@ All boxes are mandatory before a public release.
 - [ ] Release `.fwsc` SHA-256 recorded and never replaced after validation.
 - [ ] Exact `.fwsc` boots in `fm1-emulator`; screen, PLAY/STOP, keys, knobs, LEDs and sound are exercised.
 - [ ] Real FM-1: install from official V15 succeeds.
-- [ ] Early, at -O2 (DECISIONS "Before the first release"): USB-MIDI IN from a computer, notes and clock for minutes,
-      no stuck or doubled notes ("babble"). If it babbles, build with `MELLO_CFLAGS=-Os` and try that package.
+- [ ] Early (at -Os since 0.5-f145, as upstream builds; DECISIONS "On a real FM-1"): USB-MIDI IN from a computer,
+      notes and clock for minutes, no stuck or doubled notes ("babble").
 - [ ] Real FM-1: install from another custom firmware succeeds.
 - [ ] Identity request reports SkurkyMello's unique `FM-1_9NN`.
 - [ ] USB MIDI IN/OUT and MIDI clock MASTER/SLAVE tested.

@@ -14,7 +14,7 @@ each, in 0.5-f99:
 |---|---|---|
 | 1. The newer flash chip | `b0672a0` (0.5-f97) | Newer units save to flash and take updates |
 | 2. The boot scan's 100 us | `bf74925` (0.5-f98) | OCT- at power-on reads (the USB rescue) |
-| 3. `-O2` or `-Os` | `ca4b854` (DECISIONS "Before the first release") | `-O2` stays; USB-MIDI IN early on the checklist |
+| 3. `-O2` or `-Os` | `ca4b854`; 0.5-f144, 0.5-f145 (DECISIONS "On a real FM-1") | `-O2` until a real FM-1 (its loader answered no handshake, the app read 104 %); `-Os` since |
 | 4. The flash map, `FL_JEDEC_OK` | `0989f2e` | None: the same package, byte for byte |
 | 4. The no-op syncs (`ota.c`, `bootguard.h`, `ldr_core.c`, `fm1_input.h`) | `66f4194` | None: the same package, byte for byte |
 | 4. The USB buffers aligned to 32 | `0a9cb28` | RAM +64 B (padding) |
@@ -65,7 +65,7 @@ commit each.
 | MIDI channel (OMNI / 1..16, kept in flash), the clock's BPM on screen | `dinghy.c` (Dinghy's app) | Own design: two channels, own UI | No | Would conflict throughout `dinghy.c` |
 | UC25HQ80 flash (0xB36014) beside the Puya 0x856014 | `fm1_flash_map.h` `FL_JEDEC_OK` (`f77bf03`); `platform.c`, `recovery.c`, `loader.c` | **Yes**, 0.5-f97 (`b0672a0`), as `fl_jedec_ok()` in `fm1_flash.h` | Done | Upstream's name and place differ (see note 1) |
 | Boot scan settle 10 -> 100 us (OCT- rescue at power-on) | `fm1_input.h` (`#ifndef FM1_SETTLE_US`), `platform.c` (`#define FM1_SETTLE_US 100u`) | **No** | **Yes** | None. `fm1_input.h` auto-merges with SkurkyMello's `fm1_led_glow_key` |
-| `-Os` kept on purpose: `-O2` made USB-MIDI IN babble on the device | `tools/build.py` (a comment), `usb.c` (a note) | **No**: `-O2` since the import (`b3728e6`, one of the six target patches) | **Decide** (see note 2) | `build.py` CFLAGS line |
+| `-Os` kept on purpose: `-O2` made USB-MIDI IN babble on the device | `tools/build.py` (a comment), `usb.c` (a note) | **Yes**: 0.5-f144 (the loader), 0.5-f145 (the app); `-O2` from the import (`b3728e6`) until then | Done (see note 2) | `build.py` CFLAGS line |
 | Flash map in one header; `FL_GUARD` in the RAM driver; `FL_PLAIN_LO` | `fm1_flash_map.h` (new), `fm1_flash.h`, `fm1_cc.h` | No | **Yes**: no FM-1 change (`FL_GUARD` = `FL_RANGE_OK` on the FM-1) | `fm1_flash.h` against the UC25HQ80 fix. SkurkyMello's own `FL_RANGE_OK` in `platform.c` still wins (`#ifndef`) |
 | USB endpoint buffers aligned to 32 | `usb.c` | No | Yes, as a sync (upstream says harmless, not a cure) | Auto-merges with the mirror's `usb.c` hunks |
 | `OTA_PARM_ID`; `FM1_OCT_BOTH`, `FM1_NBTN` | `ota.c`, `bootguard.h`, `fm1_input.h` | No | Yes, as a sync: same bytes on the FM-1 | None |

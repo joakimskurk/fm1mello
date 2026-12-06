@@ -2637,6 +2637,20 @@ SLOOP and the rest we build on, and optimise from the bottom first" (2026-11-23)
   -Os (10,636 B; tools/build.py, Dinghy's own file). Not tried on an FM-1 yet (the product owner put f143 on with
   m-flasher meanwhile).
 
+- **-Os for the app too (0.5-f145)**: f143 on the product owner's FM-1 (put on with m-flasher, 2026-12-06): "firmware
+  kjører nå, og jeg er redd jeg ødelegger fm-1 min. Det er bare ulyder.", "Altså, jeg ser altt, men det hakker og
+  flimrer, og jeg hører noe som ligner på det som bør være dett jeg skal høre, men dett er bitcrushet eller lignende, og
+  glitchett", "cpu 1 er konstant 104", "cpu 2 ca 91", and that with the start sequence alone: "den kjører nå kun init,
+  alttså sar-sekvensen. kun melodi, ingen trommer eller annet." fm1-emu had about 34 % a core: it counts instructions.
+  fm1-live's realistic mode (FM1_STRICT=1: each instruction's measured cycles, and the 32 KB flash cache that both cores
+  share, ~300 cycles a miss), which matched Star Distroyer's FM-1 (2026-11-16), reads f143 at 159.8 % and 120.9 %:
+  mello_audio_render, 27.8 KB of code at -O2 with everything inlined, took 69 % of core 1's time and 83 % of its cache
+  misses; Oliverb (9.3 KB) and the parts (8.6 KB) missed on core 2. At -Os the image is 352 KB instead of 443, the
+  render 23.5 KB, and the same reading is 89.6 % and 46.7 %: much better, still over Dinghy's rule (under 50 %). Next,
+  as Star Distroyer did: the hot audio code from RAM. RAMTEXT has about 29 KB for it once it takes the debug area up to
+  0x01C07F00 (as Star Distroyer's app.ld); RAM and the flash are over 4 MB apart, beyond a call's reach, so calls across
+  go through a register (the linker says "relocation truncated to fit" otherwise).
+
 ## Engineering process decisions
 
 - GitHub repo state is the durable source of truth between chats.

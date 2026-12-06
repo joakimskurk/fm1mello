@@ -38,11 +38,11 @@ APP_SLOT = fm1pkg_make.APP_SLOT
 LOADER_LOAD = 0x01C0A800
 LOADER_NAME = b"usb_hid_ota.bin"    # the file name the SPL looks for
 DOCKER_IMAGE = os.environ.get("JIELI_DOCKER_IMAGE", "debian:bookworm-slim")
-CFLAGS = ["-O2", "-ffunction-sections", "-fno-builtin", "-Wall", "-Wno-unused-function"]
+# -Os, as Dinghy, Felucca and RoboSeq build: at -O2 (unity build, usb.c inside) the FM-1's USB-MIDI IN babbles
+# (OberVave, 2026-10-13; SkurkyMello's loader answered no handshake on a real FM-1, 0.5-f144), and the code, a quarter
+# larger, misses the flash's 32 KB cache that both cores share: a real FM-1 read 104 % on one core at -O2 (0.5-f145)
+CFLAGS = ["-Os", "-ffunction-sections", "-fno-builtin", "-Wall", "-Wno-unused-function"]
 CFLAGS += os.environ.get("MELLO_CFLAGS", "").split()   # e.g. MELLO_CFLAGS=-DMELLO_STRESS: the worst case plays (tools/emu_cpu.sh)
-# The update loader at -Os, as Dinghy, Felucca and RoboSeq build it: at -O2 (unity build, usb.c inside) the FM-1's
-# USB-MIDI IN babbles (OberVave, 2026-10-13), and SkurkyMello's loader answered no handshake on a real FM-1 (0.5-f144)
-LDR_CFLAGS = ["-Os" if f == "-O2" else f for f in CFLAGS]
 LINE = re.compile(r"^\s*([0-9a-f]+):\s+((?:[0-9a-f]{2} )+)\s*\t(.*)$")
 
 # SDK files of AC79NN_SDK_V1.2.1_2023-12-13 (the tested version)
@@ -129,7 +129,7 @@ def ldr_wrap(image):
 def build_loader():
     LDR.mkdir(parents=True, exist_ok=True)
     src = FW / "loader"
-    flags = [*LDR_CFLAGS, "-Ifirmware/hal", "-Ifirmware/src", f'-DLDR_NAME="{SCREEN_NAME}"', f"-DLDR_COLOUR={SCREEN_COLOUR:#x}u"]
+    flags = [*CFLAGS, "-Ifirmware/hal", "-Ifirmware/src", f'-DLDR_NAME="{SCREEN_NAME}"', f"-DLDR_COLOUR={SCREEN_COLOUR:#x}u"]
     tc_all(("cc", "-c", src / "crt0_ldr.S", "-o", LDR / "crt0_ldr.o"),
            ("cc", *flags, "-c", src / "loader.c", "-o", LDR / "loader.o"))
     elf = LDR / "loader.elf"
