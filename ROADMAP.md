@@ -13,8 +13,8 @@ go must still play on one core: some FM-1s cannot run the second (DECISIONS "The
 evening, in this order:
 
 - [x] H1. The ground: X0X's HAL as SLOOP 2.8.3 has it (0.5-f107); CORE 2, started at power-on with a self-test
-      when ON, one core otherwise, OFF by default (0.5-f108); GLOBAL > SYSTEM, the switch and what runs
-      (0.5-f109). Nothing moves to core 1 yet. Checked in fm1-emu 0.3.0 only.
+      when ON, one core otherwise, OFF by default (0.5-f108; ON since 0.5-f143); GLOBAL > SYSTEM, the switch and
+      what runs (0.5-f109). Nothing moves to core 1 yet. Checked in fm1-emu 0.3.0 only.
 - [x] H2. The chords on core 1: rendered dry into a chunk of their own while core 0 renders the rest; the duck,
       the level, the mutes and the sends after (0.5-f110, 0.5-f111). The same output bit for bit with one core or
       two (cpu1_split's double of core 1; on fm1-emu a check build's 1009 chunks). The heaviest block in the worst
@@ -38,7 +38,8 @@ evening, in this order:
       project's chords; per sample where an A/B shows a difference (the 4-sample control step, the 16-sample
       coefficients); -Os as the fallback build should USB-MIDI babble with -O2.
 - [ ] H5. On a real FM-1 (docs/mello/HARDWARE_VALIDATION_CHECKLIST.md): the boot with CORE 2 ON, CPU with it on
-      and off, a save while playing, an update, the watchdog, a unit that misreads. Then the default.
+      and off, a save while playing, an update, the watchdog, a unit that misreads. The default ON since 0.5-f143,
+      on Star Distroyer's hour on the product owner's FM-1 (DECISIONS "On a real FM-1").
 
 ## Next: everything open, in one order (2026-11-03)
 

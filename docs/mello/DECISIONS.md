@@ -2606,6 +2606,18 @@ SLOOP and the rest we build on, and optimise from the bottom first" (2026-11-23)
   `mac64` three; a mix gain under 2 on a value under 2^18 is one 32-bit product (`mul_q12`), and the reverb's lines
   call the split with their 16-bit factor directly. Whether the FM-1 has the room is its CPU readout's to say.
   tools/build.py checks the firmware for good: a function with a 64-bit multiply has no loads.
+- **CORE 2 ON, and M-VAVE's supplies at every start (0.5-f143)**: the product owner (2026-12-06): "Vi skal ha core 2
+  på som standard. Se til star Distroyer og hva vi gjorde der." Star Distroyer, the product owner's other FM-1
+  firmware: its second core read wrong and faulted on their FM-1 at the boot loader's supplies (VDC14 1.40 V,
+  SYSVDD 1.26 V, 2026-11-17/18) and ran an hour clean at M-VAVE's own (1.60 / 1.38 V: 21 million jobs, no misread,
+  no fault, 2026-11-19); two cores are its default since 2026-11-21. Here the supplies went up only with CORE 2 ON,
+  after the LCD, and core 0 ran at 360 MHz (f140) on the boot loader's otherwise, a pair no stock FM-1 runs; now
+  they go up at every start, before the clock, as M-VAVE's firmware has both from its start (and SLOOP 2.8.3 raises
+  them at every start too). CORE 2 is ON on a new FM-1 and on one whose platform settings were saved before f143:
+  their spare byte is now a revision, and 0 takes the new default once, the SEED kept (saved with the next change);
+  OFF chosen from now on stays OFF. Its other lesson, a first core that waited for the second's whole job (9-19% of
+  each interrupt there): here the render waits on the parts' job sample by sample and at the chunk's end, and in the
+  default project the job is the lighter (fm1-emu: CPU 27%, CPU 2 14%, f114); the FM-1's CPU and CPU 2 will say.
 - **Not taken yet, to measure first on the FM-1**: (1) The flash's code runs through an instruction cache of 32 KiB
   that both cores share; the render, the parts' job and the reverb are more than that. M-VAVE's firmware takes 7 of
   the 8 data cache ways as 28 KiB of RAM (felucca-bsp fm1_cache_ram.h), room for the hottest code. (2) fm1_perf.h's

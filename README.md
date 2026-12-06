@@ -335,12 +335,12 @@ Levels and amounts read in %, times in ms (or s), cutoffs in Hz, pitch in semito
   chords and the drums do not.
 - **GLOBAL** (GLO > GLOBAL). Tempo (TAP), division, external sync, note out; the MIDI channels of lead and bass,
   the note length; the groove's swing. CLOCK shows the chip's measured audio load as CPU nn%. SYSTEM: CORE 2
-  (OFF on a new FM-1; the next power-on uses what it is set to), the picture lit when the second runs. With two the
-  chords and the drums render on the second, the sound the same to the sample; the reverb renders there too and
-  is then Oliverb, a room of its own (PRE at 6 ms or more; FX > REVERB OLIVERB). CPU 2 says how busy it is. It has
-  not run on a real FM-1. SEED (K2) is where RNDMZR's rolls, EVOLVE's and the drums' dice come from: AUTO (a new
-  FM-1's) takes the chip's random numbers (in the web player, the browser's) and the moment of your first press, so
-  every power-on, and every time the player's page opens, rolls its own way;
+  (ON on a new FM-1 since 0.5-f143; the next power-on uses what it is set to), the picture lit when the second
+  runs. With two the chords and the drums render on the second, the sound the same to the sample; the reverb
+  renders there too and is then Oliverb, a room of its own (PRE at 6 ms or more; FX > REVERB OLIVERB). CPU 2 says
+  how busy it is. Its first test on a real FM-1 is 0.5-f143's. SEED (K2) is where RNDMZR's rolls, EVOLVE's and the
+  drums' dice come from: AUTO (a new FM-1's) takes the chip's random numbers (in the web player, the browser's)
+  and the moment of your first press, so every power-on, and every time the player's page opens, rolls its own way;
   a number (1..999) rolls the same way at every power-on, to play a set again. What a roll gave is in the project
   either way: save it and it comes back as it was.
 - **KEY** (SEL). Root, scale, global octave, pitch span.

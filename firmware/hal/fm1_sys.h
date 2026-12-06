@@ -81,8 +81,8 @@ static void fm1_p33_and(uint32_t a, uint8_t d) { fm1__p33_op(2, a, d); }
  * level; SYSVDD (P3_ANA_CON9 [3:0], the cores and the SRAM) 0.93 V + 30 mV a level. The boot loader leaves 3 (1.40 V)
  * and 11 (1.26 V); M-VAVE's own firmware (V15) raises them to 7 (1.60 V) and 15 (1.38 V) as it starts, at the same
  * 360 MHz. At the boot loader's, with both cores running, some units read the flash and the SRAM wrong. Up only, a
- * level every 100 us, VDC14 first: SYSVDD is regulated from it (SkurkyMello: as SLOOP 2.8.3, but only before the
- * second core starts, platform.c cpu1_boot: with 2ND CORE OFF the boot is as before) */
+ * level every 100 us, VDC14 first: SYSVDD is regulated from it (SkurkyMello: at every start since 0.5-f143, before
+ * the clock goes to 360 MHz, platform.c fm1_cstart; before, only before the second core started) */
 #define FM1_P3_ANA_CON6 0x06u
 #define FM1_P3_ANA_CON9 0x09u
 static uint32_t fm1_vdc14(void) { return fm1_p33_read(FM1_P3_ANA_CON6) & 7u; }

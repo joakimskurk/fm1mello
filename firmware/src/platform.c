@@ -210,18 +210,20 @@ static int settings_save(const void *p, uint32_t n)   /* p in RAM, n <= 256 */
 /* ---- the second core (2ND CORE). After SLOOP's cpu1.c (Copyright (C) 2026 Andre Rezemini, GPL-3.0-only: the SLOOP
  * dualcore branch, github.com/andrerezemini/sloop-lab) over X0X's HAL (hal/fm1_cpu1.h). Started at power-on, before
  * the audio and the timers (X0X: started later, core 1 never reached its entry), and only when the platform's
- * settings say 2ND CORE ON: OFF (the default) holds it, and the boot is as before. Proved by a self-test job that
+ * settings say CORE 2 ON (the default since 0.5-f143): OFF holds it. Proved by a self-test job that
  * runs from the flash, as the app's will; one that does not report in, answers wrong or comes back late leaves the
  * FM-1 on one core (fm1_cpu1_wait: then until power-off). The app hands it work through cpu1_run / cpu1_wait. */
 enum { CPU1_OFF, CPU1_NOSTART, CPU1_FAILED, CPU1_OK }; /* switched off / did not report in / wrong, late, barred / on */
 typedef void (*cpu1_job_t)(uint32_t);
+/* CORE 2 while the sector holds no settings, or ones from before 0.5-f143: ON (-DMELLO_CPU1_DEFAULT=0 in MELLO_CFLAGS:
+ * OFF) */
 #ifndef MELLO_CPU1_DEFAULT
-#define MELLO_CPU1_DEFAULT 0 /* 2ND CORE while the sector holds no settings (MELLO_CFLAGS=-DMELLO_CPU1_DEFAULT=1: ON) */
+#define MELLO_CPU1_DEFAULT 1
 #endif
 #define PLAT_SETTINGS_MAGIC 0x534B4D31u /* "SKM1": the platform's own settings, in the sector above */
 static struct {
     uint32_t magic;
-    uint8_t second_core, spare;
+    uint8_t second_core, rev; /* rev 1 since 0.5-f143; 0 (was spare), saved when OFF was the default: ON once */
     uint16_t seed; /* GLOBAL > SYSTEM's SEED (dinghy.c): 0 AUTO, else that number (was spare, 0: AUTO) */
 } plat_settings;
 static uint8_t cpu1_state = CPU1_OFF;
@@ -261,11 +263,16 @@ static void cpu1_boot(void)
         memset(&plat_settings, 0, sizeof plat_settings);
         plat_settings.magic = PLAT_SETTINGS_MAGIC;
         plat_settings.second_core = MELLO_CPU1_DEFAULT;
+        plat_settings.rev = 1u;
+    }
+    if (plat_settings.rev < 1u) {               /* saved before 0.5-f143 (OFF the default then): the new default
+                                                   once, the SEED kept; saved with the next change */
+        plat_settings.second_core = MELLO_CPU1_DEFAULT;
+        plat_settings.rev = 1u;
     }
     if (!plat_settings.second_core)
         return;
-    fm1_supplies_stock();                       /* VDC14 1.60 V, SYSVDD 1.38 V, as M-VAVE's own (fm1_sys.h) */
-    fm1_guard_pc_open();
+    fm1_guard_pc_open();                        /* (the supplies are M-VAVE's since the start: fm1_cstart) */
     if (fm1_cpu1_start() != 0) {
         fm1_guard_enable(FM1_GUARD_PC);
         cpu1_state = fm1_c1_gave_up == 3u ? CPU1_FAILED : CPU1_NOSTART;   /* (3: given up since power-on) */
@@ -459,7 +466,10 @@ void fm1_cstart(void)
      * m-bootloader it is 320 MHz, the CPU 11 % slower and the LCD's SPI and the UARTs' clock (set for 60 MHz) 53 MHz
      * (felucca-bsp fm1_clock.h). From RAM (.ram_text is copied), the interrupts still off, before the LCD, the UARTs,
      * the second core and the audio; the rescue above is left as it was. 0 it was so, 1 set, -1 set and not read back
-     * (GLOBAL > SYSTEM shows which). */
+     * (GLOBAL > SYSTEM shows which). M-VAVE's supplies first (VDC14 1.60 V, SYSVDD 1.38 V; fm1_sys.h), as its own
+     * firmware runs them from its start at this clock, whatever CORE 2 says: Star Distroyer's second core misread at
+     * the boot loader's on a real FM-1 and ran an hour clean at these (DECISIONS "On a real FM-1", 0.5-f143). */
+    fm1_supplies_stock();
     plat_clock = (int8_t)fm1_clock_stock();
     jedec = FL_FAR(fl_jedec_ram)();             /* (one read: FL_JEDEC_OK names its argument twice) */
     flash_ok = FL_JEDEC_OK(jedec);
