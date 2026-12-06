@@ -2579,6 +2579,14 @@ SLOOP and the rest we build on, and optimise from the bottom first" (2026-11-23)
   core and the audio, PLL1 and the system clock are set to M-VAVE's own if they are not (fm1_clock_stock); nothing
   changes on an FM-1 already at 360. GLOBAL > SYSTEM shows the clock under CORE 1 (in gold when the start had to set
   it, "MHZ?" if it did not read back). fm1-emu boots and plays it as before (its clock is fixed).
+- **The screen's setup (0.5-f141)**: before testing again, "check the latest updates and methods, implement them,
+  then I test" (2026-12-06). Dinghy 0.6.1 (`db6625d`, 2026-11-26), as Felucca 1.8.4 and X0X: the newer FM-1s (the
+  FM-1/M-VAVE logo under the screen) get M-VAVE's own ST7789V registers in M-VAVE's order after the reset (porch,
+  gate, VCOM, the supplies, 60 Hz, both gammas, one data line, full brightness); with the panel's defaults they come
+  out washed out, without reds or blank. The table taken as 0.6.1 has it (`lcd.c`, Dinghy's own file; the update
+  loader's screen uses it too); the first FM-1s look as before. Dinghy 0.6's kit (clock sync, GLOBAL page, backup)
+  is not taken: SkurkyMello has its own. felucca-bsp's USB fix for a SETUP right behind a STALL (#28) waits for
+  Dinghy: it is in the loader too, and fm1-emu cannot run the loader.
 - **Not taken yet, to measure first on the FM-1**: (1) felucca-bsp's docs/CPU.md: at 360 MHz a 32x32 -> 64-bit
   multiply inlined among 16-bit loads now and then leaves a register a bit off (bit 23), found in an AAC decoder;
   out-of-line multiplies cured it at a cost. The audio here has many such products beside 16-bit lines; a wrong bit
