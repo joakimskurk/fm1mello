@@ -155,6 +155,33 @@ def build_loader():
     return ota
 
 
+# The audio path's hot code runs from RAM (0.5-f146): the flash's 32 KB cache, shared by both cores, could not keep it
+# next to everything else (a real FM-1 read 104 % at -O2, DECISIONS "RAM for the audio path"). This compiler inlines
+# only within one section, so dinghy.c compiles as usual and these functions' sections are renamed in dinghy.o,
+# .text.NAME -> .ramt.NAME (same length, in place); app.ld puts .ramt.* in RAMTEXT. A direct call between RAM and flash
+# reaches only flash's first KB: the linker refuses any other ("relocation truncated"), the functions RAM calls stay
+# there (app.ld), and calls to the rest go through MELLO_FAR (mello_audio.c).
+RAM_AUDIO = ("mello_audio_render delay_write delay_sample tone_osc_sample tone_curve_tick lfo_around soft_top log2_q8 "
+             "delay_loop_fx frz_loop parts_reverb parts_delay sub_biquad_step sub_tone_distort voice_glide_to "
+             "voice_slide_tick audio_next_due sample_release_voice env_tick lead_release").split()
+
+
+def to_ram(obj, names):
+    b = bytearray(obj.read_bytes())
+    shoff = int.from_bytes(b[0x20:0x24], "little")
+    shentsize, shstrndx = int.from_bytes(b[0x2E:0x30], "little"), int.from_bytes(b[0x32:0x34], "little")
+    h = shoff + shstrndx * shentsize
+    off, size = int.from_bytes(b[h + 16:h + 20], "little"), int.from_bytes(b[h + 20:h + 24], "little")
+    for n in names:                 # every copy of the name: .rela.text.NAME may share its tail or not
+        key, i, hits = b".text." + n.encode() + b"\0", off, 0
+        while (i := b.find(key, i, off + size)) >= 0:
+            b[i:i + 5] = b".ramt"
+            hits += 1
+        if not hits:
+            raise SystemExit(f"build: no .text.{n} in dinghy.o (inlined everywhere? take it off RAM_AUDIO)")
+    obj.write_bytes(b)
+
+
 # ---- app
 
 def build_app():
@@ -165,15 +192,17 @@ def build_app():
             ("cc", "-c", FW / "hal" / "fm1_cpu1.S", "-o", OUT / "fm1_cpu1.o"),   # the second core's entry (SLOOP 2.8.3)
             ("cc", *flags, "-c", FW / "src" / "dinghy.c", "-o", OUT / "dinghy.o")]
     tc_all(*cmds)
+    to_ram(OUT / "dinghy.o", RAM_AUDIO)
     elf = OUT / "dinghy.elf"
     tc("pi32v2/bin/ld", "--gc-sections", "-e", "_start", "-T", FW / "app.ld", OUT / "crt0.o", OUT / "fm1_vec.o",
        OUT / "fm1_isr.o", OUT / "fm1_cpu1.o", OUT / "dinghy.o", "-o", elf)
-    for sect in ("text.bin", "data.bin", "ramtext.bin", "c1text.bin"):
+    for sect in ("text.bin", "data.bin", "ramtext.bin", "c1text.bin", "ramaudio.bin"):
         (OUT / sect).unlink(missing_ok=True)
     *_, syms, dis, rt = tc_all(("common/bin/objcopy", "-O", "binary", "-j", ".text", elf, OUT / "text.bin"),
                                ("common/bin/objcopy", "-O", "binary", "-j", ".data", elf, OUT / "data.bin"),
                                ("common/bin/objcopy", "-O", "binary", "-j", ".ram_text", elf, OUT / "ramtext.bin"),
                                ("common/bin/objcopy", "-O", "binary", "-j", ".c1_text", elf, OUT / "c1text.bin"),
+                               ("common/bin/objcopy", "-O", "binary", "-j", ".ram_audio", elf, OUT / "ramaudio.bin"),
                                ("common/bin/objdump", "-t", elf),
                                ("common/bin/objdump", "-d", elf),
                                ("common/bin/objdump", "-d", "-j", ".ram_text", elf))
@@ -182,9 +211,10 @@ def build_app():
     def symv(name):
         return int(re.search(r"^([0-9a-f]+) .*\s" + name + r"$", syms, re.M).group(1), 16)
     img = bytearray((OUT / "text.bin").read_bytes())
-    # .ram_text, .c1_text (the second core's loop) and .data follow .text at their load addresses; crt0 copies
-    # them by words
-    for sect, lname in (("ramtext.bin", "_rt_load"), ("c1text.bin", "_c1_load"), ("data.bin", "_data_load")):
+    # .ram_text, .c1_text (the second core's loop), .ram_audio and .data follow .text at their load addresses;
+    # platform.c copies them by words
+    for sect, lname in (("ramtext.bin", "_rt_load"), ("c1text.bin", "_c1_load"), ("ramaudio.bin", "_ra_load"),
+                        ("data.bin", "_data_load")):
         load = symv(lname)
         if load % 4:
             raise SystemExit(f"{lname} {load:#x} is not word aligned")
@@ -214,6 +244,11 @@ def check(img, syms, dis, rt):
     mc1 = [re.search(r"^([0-9a-f]+) .*\s" + n + r"$", syms, re.M) for n in ("_c1_start", "_c1_end")]
     if all(mc1):
         notes.append(f".c1_text: {int(mc1[1].group(1), 16) - int(mc1[0].group(1), 16)} B, the second core's loop in RAM")
+    mra = [re.search(r"^([0-9a-f]+) .*\s" + n + r"$", syms, re.M) for n in ("_ra_start", "_ra_end")]
+    if all(mra):
+        ra0, ra1 = (int(mm.group(1), 16) for mm in mra)
+        notes.append(f".ram_audio: {ra1 - ra0} B, {len(RAM_AUDIO)} functions of the audio path in RAM; "
+                     f"RAMTEXT {0x01C07F00 - ra1} B free")
     for ln in dis.splitlines():     # nothing may call or load an address in the chip ROM
         mm = LINE.match(ln)
         if not mm:

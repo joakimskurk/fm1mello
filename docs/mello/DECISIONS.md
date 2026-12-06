@@ -2650,6 +2650,19 @@ SLOOP and the rest we build on, and optimise from the bottom first" (2026-11-23)
   as Star Distroyer did: the hot audio code from RAM. RAMTEXT has about 29 KB for it once it takes the debug area up to
   0x01C07F00 (as Star Distroyer's app.ld); RAM and the flash are over 4 MB apart, beyond a call's reach, so calls across
   go through a register (the linker says "relocation truncated to fit" otherwise).
+- **RAM for the audio path (0.5-f146)**: the next step after "-Os for the app too". The audio path's 20 hottest
+  functions (mello_audio_render, 23.5 KB with what it inlines, and the delay's and the voices' helpers: tools/build.py
+  RAM_AUDIO, 26.6 KB) run from RAMTEXT, now 0x01C00000..0x01C07F00 (crt0's STATUS words stay above it). This compiler
+  inlines only within one section (tried: a section attribute on the render left it 8.8 KB and 60-odd calls), so
+  dinghy.c compiles as before and build.py renames those functions' sections in dinghy.o, .text.NAME to .ramt.NAME,
+  before linking; platform.c copies them at start, and the guard's PC window takes them in. A direct call reaches ±4 MB,
+  and RAM and the flash are 4 MB apart, so the 22 small functions both sides call (the 64-bit multiplies,
+  main_biquad_step, tone_lp24, delay_read, ...) come first in the flash (app.ld), and the 11 calls into the cold rest
+  (apply_pending, parts_step, reverb_out, ...) go through MELLO_FAR, a register. The linker refuses a call that does not
+  reach ("relocation truncated to fit"), so none can slip through. fm1-live's realistic mode: 89.6 % and 46.7 % at f145,
+  65.5 % and 45.4 % now; in a 2-second profile core 1's flash-cache misses fell from 342 106 to 13 948 and core 2's from
+  154 088 to 8 622. What is left on core 1 is the arithmetic itself (the render 36 % of the core, main_biquad_step 8 %).
+  Still over Dinghy's 50 %: the product owner's FM-1 says how far that is from f143's 104 %.
 
 ## Engineering process decisions
 

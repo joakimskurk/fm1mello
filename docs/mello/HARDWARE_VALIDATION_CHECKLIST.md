@@ -14,6 +14,8 @@ All boxes are mandatory before a public release.
 - [ ] Identity request reports SkurkyMello's unique `FM-1_9NN`.
 - [ ] USB MIDI IN/OUT and MIDI clock MASTER/SLAVE tested.
 - [ ] Audio ISR measured with `fm1_ticks()` under worst-case load; target is comfortably below 2.9 ms / 256 frames.
+      SYSTEM's CPU and CPU 2 read it; fm1-live's FM1_STRICT predicts it, fm1-emu reads a third (DECISIONS
+      "RAM for the audio path", 0.5-f146).
 - [ ] Maximum-ratchet + Matrix + Turing + sub + four sample slots + delay/reverb stress tested without crackle/reset.
 - [ ] Project SAVE/reboot/load tested repeatedly.
 - [ ] Power interruption during project journal write falls back correctly.

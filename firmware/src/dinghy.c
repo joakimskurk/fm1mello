@@ -16,6 +16,9 @@
 #include "mello_transport.c"
 #include "mello_storage.c"
 #include "mello_ui.c"
+#ifndef DINGHY_HOST
+#define MELLO_RAM_AUDIO 1 /* the audio path runs from RAM (tools/build.py RAM_AUDIO) */
+#endif
 #include "mello_audio.c"
 #include "mello_sample.c"
 
@@ -99,7 +102,7 @@ static void app_audio(int32_t *out, uint32_t n)
         if (rem >= 44100u) rem -= 44100u, us++;
     }
 #endif
-    mello_audio_render(&audio, out, n, t0, mello_transport_effective_bpm(&mt));
+    MELLO_FAR(mello_audio_render)(&audio, out, n, t0, mello_transport_effective_bpm(&mt)); /* in RAM */
     took = fm1_micros() - start;     /* us; the block is n / 44.1 us long */
     share = took * 441u / (n * 10u); /* permille */
     if (share > worst) worst = (uint16_t)(share > 9999u ? 9999u : share);

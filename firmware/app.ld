@@ -2,9 +2,10 @@
  * Copyright (C) 2026 Leo Kuroshita (@kurogedelic), Hügelton Instruments */
 /* Felucca memory map.
  * Code + constants execute in place from XIP (app.bin offset 0 = 0x02000120).
- * 0x01C00000..0x01C06000 holds .ram_text (code that must run while the flash
- * is busy: the flash driver) and .c1_text (the second core's waiting loop, fm1_cpu1.h; SkurkyMello: as
- * SLOOP 2.8.3); 0x01C06000..0x01C08000 stays for RAM-run debug.
+ * 0x01C00000..0x01C07F00 holds .ram_text (code that must run while the flash
+ * is busy: the flash driver), .c1_text (the second core's waiting loop, fm1_cpu1.h; SkurkyMello: as
+ * SLOOP 2.8.3) and .ram_audio (SkurkyMello 0.5-f146: the audio path's hot functions, tools/build.py RAM_AUDIO);
+ * 0x01C07F00.. stays for crt0's STATUS words (RAM-run debug).
  * RAM  : .data/.bss (96 KiB)
  * POOL : big zero-initialised buffers (FX lines, canvases), section .pool
  * STACKS with 256-byte guard bands; NOINIT survives resets and UBOOT entry.
@@ -12,19 +13,29 @@
 MEMORY
 {
     XIP    (rx)  : ORIGIN = 0x02000120, LENGTH = 0x8DFBC
-    RAMTEXT (rwx): ORIGIN = 0x01C00000, LENGTH = 0x6000
+    RAMTEXT (rwx): ORIGIN = 0x01C00000, LENGTH = 0x7F00
     RAM    (rwx) : ORIGIN = 0x01C08000, LENGTH = 96K
     POOL   (rw)  : ORIGIN = 0x01C20000, LENGTH = 0x54000
     NOINIT (rw)  : ORIGIN = 0x01C7C000, LENGTH = 0x3D50
 }
 SECTIONS
 {
-    .text : { KEEP(*(.text.crt0)) *(.text*) *(.rodata*) . = ALIGN(4); _etext = .; } > XIP
+    /* first in flash, as near RAM as it gets: the functions .ram_audio calls directly (a call between RAM and flash
+     * reaches only flash's first KB; tools/build.py RAM_AUDIO) */
+    .text : { KEEP(*(.text.crt0))
+              *(.text.memcpy) *(.text.memset) *(.text.mul64) *(.text.mac64) *(.text.mul64_shr) *(.text.mulu64)
+              *(.text.mulu64_shr) *(.text.main_biquad_step) *(.text.tone_lp24) *(.text.tone_shape) *(.text.osc_sample)
+              *(.text.soft_drive) *(.text.delay_read) *(.text.delay_taps) *(.text.delay_fit) *(.text.reverb_return)
+              *(.text.queue_pop_due) *(.text.parts_job_next) *(.text.mello_delay_div_ms) *(.text.tone_curve_begin)
+              *(.text.semi_ratio_q16) *(.text.ramp_to)
+              *(.text*) *(.rodata*) . = ALIGN(4); _etext = .; } > XIP
     .ram_text : { _rt_start = .; KEEP(*(.ram_text*)) . = ALIGN(4); } > RAMTEXT AT > XIP
     _rt_load = LOADADDR(.ram_text);
     .c1_text : { _c1_start = .; KEEP(*(.c1_text*)) . = ALIGN(4); _c1_end = .; } > RAMTEXT AT > XIP
     _c1_load = LOADADDR(.c1_text);
-    _rt_end = _c1_end;                  /* the guard's RAM code window covers both (fm1_cpu1.h) */
+    .ram_audio : { _ra_start = .; *(.ramt.*) . = ALIGN(4); _ra_end = .; } > RAMTEXT AT > XIP
+    _ra_load = LOADADDR(.ram_audio);
+    _rt_end = _ra_end;                  /* the guard's RAM code window covers all three (fm1_cpu1.h) */
     .data : { . = ALIGN(4); _data_start = .; *(.data*) *(.sdata*) . = ALIGN(4); _data_end = .; } > RAM AT > XIP
     _data_load = LOADADDR(.data);
     .bss (NOLOAD) : { _bss_start = .; *(.bss*) *(.sbss*) *(COMMON) . = ALIGN(4); _bss_end = .; } > RAM

@@ -3,6 +3,21 @@
 #include "mello_audio.h"
 #include "mello_mul64.h"
 
+/* On the FM-1 the audio path's hot functions run from RAM (tools/build.py RAM_AUDIO, 0.5-f146), and a direct call
+ * between RAM and flash reaches only flash's first KB. MELLO_FAR(fn) calls through a register, which reaches
+ * anywhere: for the calls from that code into what stays in flash. The linker refuses a direct call that does not
+ * reach ("relocation truncated"), so a missing one cannot slip through. */
+#if defined(MELLO_RAM_AUDIO) && MELLO_RAM_AUDIO
+static inline __attribute__((always_inline)) void *mello_far(void *fn)
+{
+    void *volatile p = fn; /* the compiler cannot see through it: an indirect call */
+    return p;
+}
+#define MELLO_FAR(fn) ((__typeof__(&fn))mello_far((void *)&fn))
+#else
+#define MELLO_FAR(fn) fn
+#endif
+
 #define Q15_ONE 32767
 #define Q24_ONE (32767 << 8)
 /* The bass bus (ROADMAP E11): the level the lead's path (x 0.58, the distortion's x 1/3 at AMT 0, its LEVEL 90%, the
@@ -476,7 +491,7 @@ static void lead_attack(MelloAudio *a, uint8_t note, uint8_t vel, bool slide)
         a->lead.vel_q15 = (int16_t)clamp32(dv, -32767, 32767);
         a->lead.vel_level =
             (uint8_t)clamp32(91 + ((int32_t)vel - 91) * (int32_t)a->config.vel_level / 1000, 1, 127);
-        lead_tracking(a);
+        MELLO_FAR(lead_tracking)(a);
     }
     /* HTML: portamento is set per step, slideTime on SLIDE steps and 0 otherwise. */
     voice_glide_to(&a->lead.inc, &a->lead.target_inc, &a->lead.pitch_q16, &a->lead.slide_step,
@@ -985,7 +1000,8 @@ static int sample_decode_for(MelloAudio *a, MelloAudioSampleVoice *v, uint32_t s
     if (!a->sample_decode_budget) return -1;
     a->sample_decode_budget--;
     a->sample_decodes++;
-    if (!mello_sample_decode_block(a->sample_bank, v->slot, block, a->sample_decode[v->slot], &valid))
+    if (!MELLO_FAR(mello_sample_decode_block)(a->sample_bank, v->slot, block, a->sample_decode[v->slot],
+                                              &valid))
         return 0;
     v->decoded_block = block;
     v->decoded_valid = valid;
@@ -1325,7 +1341,7 @@ static void apply_event(MelloAudio *a, const MelloEvent *e)
             MelloDotLane *ln = &a->dot_lane[l];
             uint16_t lv = e->dot_mod[l];
             if (lv == MELLO_DOT_NOT_READ) continue;
-            dot_lane_pulse(a, ln, l, lv);
+            MELLO_FAR(dot_lane_pulse)(a, ln, l, lv);
             if (a->modr.dot_target[l] == MELLO_DEST_DECAY) dm += lv ? lv : ln->v >> 16;
         }
         for (l = 0u; l < MELLO_DOT_MOD_LANES; ++l)
@@ -2385,7 +2401,7 @@ static void reverb_return(MelloAudio *a, int32_t rv_l, int32_t rv_r, int32_t *hp
 static void reverb_step(MelloAudio *a, int32_t send, int32_t *left, int32_t *right)
 {
     reverb_in(a, send);
-    reverb_out(a, left, right);
+    MELLO_FAR(reverb_out)(a, left, right);
 }
 #endif
 
@@ -3274,7 +3290,7 @@ static void parts_start(MelloAudio *a, uint32_t t, uint32_t terr, uint32_t n)
         a->parts_on_core1 = a->cores->run(parts_job_entry, 0u) != 0;
         if (!a->parts_on_core1) { /* refused: the second core is off until power-off, so one core from here */
             a->cores = 0;
-            reverb_choose(a); /* V3 before this chunk's first sample */
+            MELLO_FAR(reverb_choose)(a); /* V3 before this chunk's first sample */
             j->reverb = parts_reverb(a);
             j->delay = false; /* (the render's, from this sample) */
         }
@@ -3303,7 +3319,7 @@ static void parts_at(MelloAudio *a, uint32_t s)
             return;
         }
     }
-    while (a->parts_done <= s) parts_step(a);
+    while (a->parts_done <= s) MELLO_FAR(parts_step)(a);
 }
 /* STUTTER's memory for the chunk's sample s: the music and the drums, a quarter of full scale; counted for the job */
 static void parts_heard(MelloAudio *a, uint32_t s, int32_t music)
@@ -3426,7 +3442,7 @@ void mello_audio_render(MelloAudio *a, int32_t *out, uint32_t frames, uint32_t s
     bool parts_on = false;
     if (!a || !out) return;
     a->render_bpm = bpm;
-    apply_pending(a);
+    MELLO_FAR(apply_pending)(a);
     /* Bound the IMA decode work per call whatever the sample settings (P1-4). Normal playback needs about
      * one block per voice per 256 frames; four voices at +24 semitones need 16. */
     a->sample_decode_budget = MELLO_SAMPLE_DECODE_BUDGET;
@@ -3460,7 +3476,7 @@ void mello_audio_render(MelloAudio *a, int32_t *out, uint32_t frames, uint32_t s
         lead_release(a);
         sub_release(a);
 #if MELLO_FEATURE_CHORD_MACHINE
-        chord_kill(a);
+        MELLO_FAR(chord_kill)(a);
 #endif
         {
             uint8_t sv;
@@ -3497,7 +3513,7 @@ void mello_audio_render(MelloAudio *a, int32_t *out, uint32_t frames, uint32_t s
 #endif
         if (!(i % MELLO_PARTS_CHUNK)) { /* the parts' next chunk, from here, before this sample's events */
             parts_finish(a);
-            reverb_choose(a);
+            MELLO_FAR(reverb_choose)(a);
             parts_on = a->drum_config.on || parts_reverb(a) || parts_delay(a);
 #if MELLO_FEATURE_CHORD_MACHINE
             parts_on = parts_on || a->chord_config.on;
@@ -3569,7 +3585,7 @@ void mello_audio_render(MelloAudio *a, int32_t *out, uint32_t frames, uint32_t s
             uint8_t l;
             for (l = 0u; l < 2u * MELLO_DOT_MOD_LANES; ++l) dmod[mod_at[l]] = 0;
             for (l = 0u; l < MELLO_DOT_MOD_LANES; ++l) {
-                dot_lane_tick(a, &a->dot_lane[l], l);
+                MELLO_FAR(dot_lane_tick)(a, &a->dot_lane[l], l);
                 dmod[mod_at[2u * l]] += a->dot_lane[l].v >> 16;
                 dmod[mod_at[2u * l + 1u]] += shr_tz(a->tm_value * a->modr.tm_depth[l], 15u);
             }
@@ -4004,7 +4020,7 @@ void mello_audio_render(MelloAudio *a, int32_t *out, uint32_t frames, uint32_t s
                     hp_l = a->rev_out[0][i - parts_at0];
                     hp_r = a->rev_out[1][i - parts_at0];
                 } else {
-                    reverb_out(a, &rv_l, &rv_r);
+                    MELLO_FAR(reverb_out)(a, &rv_l, &rv_r);
                     reverb_return(a, rv_l, rv_r, &hp_l, &hp_r);
                 }
                 mix_l += mul_q12(hp_l, rev_level); /* reverbReturnGain's 1050/1000 is in it */
