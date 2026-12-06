@@ -2624,6 +2624,18 @@ SLOOP and the rest we build on, and optimise from the bottom first" (2026-11-23)
   counters (cycles, and the cycles spent waiting for instruction fetches) would say whether the cache is it; since
   2026-11-21 they are known to need DBG_CON's bits 0-2 set behind the debug unlock, and whether that is safe while
   the app runs is not known.
+- **The update loader at -Os (0.5-f144)**: the product owner, installing dev-142ceb8 from the page (2026-12-06):
+  "FM-1 not found. Check the USB cable (a data cable, directly to the computer), close other apps that use MIDI, and
+  press Install again. (MIDI: IAC Driver Bus 1, FM-1 Update)", "Jeg har aldri fåt dete med noen av de andre?", "Jeg
+  gikk fra RoboSeq, i tilfelle de er akuell info." and "Det funker ikke fra .io. Fra tthefirmwarehub funker andre
+  firmwares." The Mac's USB, watched through four tries: the firmware there (RoboSeq, then Star Distroyer) did step 1
+  and started SkurkyMello's update loader ("Felucca Update", 1209:0002; macOS keeps an older name, "FM-1 Update", for
+  that device), which answered no handshake, not even one sent from mido, and 20 to 40 s later the old firmware was
+  back. Dinghy, Felucca and RoboSeq build at -Os, RoboSeq's build.py saying why: at -O2 (unity build, usb.c inside)
+  the FM-1's USB-MIDI IN babbled (OberVave, 2026-10-13). SkurkyMello kept -O2 (DINGHY_0_4.md, note 2) and its loader
+  came with it: 15,660 B, RoboSeq's 10,564 from the same sources but the screen's name. The loader is now built at
+  -Os (10,636 B; tools/build.py, Dinghy's own file). Not tried on an FM-1 yet (the product owner put f143 on with
+  m-flasher meanwhile).
 
 ## Engineering process decisions
 
