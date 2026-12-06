@@ -28,7 +28,8 @@ FEATURE_OFF="style_roll roll_parts ui_visual_smoke control_grammar_smoke chord_f
 run() {    # name, binary suffix, extra flags
     bin="$OUT/$1$2"
     # shellcheck disable=SC2086
-    if ! "$CC" -std=c11 -O1 -Wall -Wextra -Werror $EXTRA $3 $(defines "$1") -Ifirmware/src "tests/mello/$1.c" $SRC -o "$bin" -lm; then
+    # MELLO_MUL_CHECK: each 32-bit product of mello_mul64.h checked against the 64-bit one it stands for
+    if ! "$CC" -std=c11 -O1 -Wall -Wextra -Werror -DMELLO_MUL_CHECK $EXTRA $3 $(defines "$1") -Ifirmware/src "tests/mello/$1.c" $SRC -o "$bin" -lm; then
         echo "FAIL $1$2 (does not compile)"; FAILED=1; return 0   # the other tests still run
     fi
     if (cd "$OUT" && "./$1$2" >"$1$2.txt" 2>&1); then

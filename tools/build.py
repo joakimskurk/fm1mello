@@ -12,6 +12,7 @@ The JieLi toolchain is Linux x86-64 only. JIELI_TOOLCHAIN points at it; on
 macOS (or with JIELI_DOCKER=1) each tool runs in a linux/amd64 container.
 """
 import argparse
+import bisect
 import hashlib
 import os
 import platform
@@ -234,6 +235,39 @@ def check(img, syms, dis, rt):
     return errors, notes
 
 
+# A 64-bit product only out of line, in registers (DECISIONS "On a real FM-1", felucca-bsp docs/CPU.md): on the FM-1
+# at 360 MHz a 32 x 32 -> 64-bit multiply among loads now and then leaves a register one bit off (bit 23). In the app,
+# a function with such a multiply loads nothing (firmware/src/mello_mul64.h).
+MUL64 = re.compile(r"\br\d+_r\d+\s*[+-]?=\s*r\d+\s*\*\s*r\d+")
+LOAD = re.compile(r"^(?:r\d+(?:_r\d+)?|\{[^}]*\})\s*=\s*[bhd]?\[")
+
+
+def mul64_check(syms, dis):
+    funcs = []
+    for ln in syms.splitlines():
+        m = re.match(r"^([0-9a-f]+)\s.*\sF\s+\S+\s+([0-9a-f]+)\s+(\S+)$", ln)
+        if m and int(m.group(2), 16):
+            funcs.append((int(m.group(1), 16), int(m.group(2), 16), m.group(3)))
+    funcs.sort()
+    starts = [f[0] for f in funcs]
+    seen = {}
+    for ln in dis.splitlines():
+        mm = LINE.match(ln)
+        if not mm:
+            continue
+        a, insn = int(mm.group(1), 16), mm.group(3).strip()
+        i = bisect.bisect_right(starts, a) - 1
+        name = funcs[i][2] if i >= 0 and a < funcs[i][0] + funcs[i][1] else f"{a:#x}"
+        st = seen.setdefault(name, [0, 0])
+        st[0] += bool(MUL64.search(insn))
+        st[1] += bool(LOAD.match(insn))
+    bad = sorted((n, st) for n, st in seen.items() if st[0] and st[1])
+    outs = sum(1 for st in seen.values() if st[0] and not st[1])
+    if bad:
+        return ["64-bit multiplies beside loads: " + ", ".join(f"{n} ({st[0]})" for n, st in bad)], []
+    return [], [f"64-bit multiplies: in {outs} functions of their own, none beside a load"]
+
+
 # Every hardware register access lives in hal/. In src/ and loader/ (comments stripped):
 #  - no volatile pointer cast, except of a C object's address (`*(volatile T *)&x`: a read-once
 #    of a RAM flag shared with an ISR, e.g. usb.c ota_wire_send);
@@ -307,6 +341,9 @@ def main():
     ota = build_loader()
     img, syms, dis, rt = build_app()
     errors, notes = check(img, syms, dis, rt)
+    e64, n64 = mul64_check(syms, dis)
+    errors += e64
+    notes += n64
     hal_err = mmio_check()
     errors += hal_err
     if not hal_err:

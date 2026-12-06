@@ -2587,14 +2587,31 @@ SLOOP and the rest we build on, and optimise from the bottom first" (2026-11-23)
   loader's screen uses it too); the first FM-1s look as before. Dinghy 0.6's kit (clock sync, GLOBAL page, backup)
   is not taken: SkurkyMello has its own. felucca-bsp's USB fix for a SETUP right behind a STALL (#28) waits for
   Dinghy: it is in the loader too, and fm1-emu cannot run the loader.
-- **Not taken yet, to measure first on the FM-1**: (1) felucca-bsp's docs/CPU.md: at 360 MHz a 32x32 -> 64-bit
-  multiply inlined among 16-bit loads now and then leaves a register a bit off (bit 23), found in an AAC decoder;
-  out-of-line multiplies cured it at a cost. The audio here has many such products beside 16-bit lines; a wrong bit
-  in a sample would be a click. (2) The flash's code runs through an instruction cache of 32 KiB that both cores
-  share; the render, the parts' job and the reverb are more than that. M-VAVE's firmware takes 7 of the 8 data
-  cache ways as 28 KiB of RAM (felucca-bsp fm1_cache_ram.h), room for the hottest code. (3) fm1_perf.h's counters
-  (cycles, and the cycles spent waiting for instruction fetches) would say which of these it is; whether they are
-  safe while the app runs is not known.
+- **No 64-bit multiply beside a load (0.5-f142)**: felucca-bsp's docs/CPU.md: on the FM-1 at 360 MHz (M-VAVE's
+  clock, and since 0.5-f140 this firmware's on every FM-1) a 32 x 32 -> 64-bit multiply inlined among loads now and
+  then leaves a register one bit off (bit 23): a loop index, `sp`, a sample; 16-bit loads beside it fail within a
+  minute, 32-bit ones twice in 4 billion. Found in fm1-radio's AAC decoder (crashes every few minutes); with each
+  multiply in a function of its own, loading nothing, it ran clean. The audio here had 482 such multiplies in 16
+  functions, the render, the parts' job and the reverb among 16-bit lines and tables: a click, a wrong write, a crash.
+  Now `mello_mul64.h` holds them all. A product whose factor is small enough is two 32-bit products, a's high part
+  and its low bits times b, the first wrapping as the 64-bit low word does (Felucca's split for LOFI's tone filter,
+  Felucca-Engines#4): the mix's gains, the reverbs' Q15 products and reads between samples, the filters' state
+  variables, the kit's clip. One that needs 64 bits (the main filter's Q28 biquads, the Q24 envelopes, a phase
+  increment by a ratio) is a function of its own that loads nothing (`mul64`, `mac64`, `mul64_shr`, ...), and so is a
+  split's fallback when neither factor is small. The same bits: the host render of the whole firmware is byte for
+  byte the same WAV, cpu1_split's eleven scenes the same hash (0f6c23f2); the host tests check every split product
+  against the 64-bit one (MELLO_MUL_CHECK) and 20 million random and edge cases did too. The cost, in fm1-emu's
+  instructions (it counts no cycles), playing: the default build's audio load from 413 to 514 permille (CORE 2 OFF),
+  the stress build's from 497 to 589. A split is about ten instructions where the inlined product was one, a
+  `mac64` three; a mix gain under 2 on a value under 2^18 is one 32-bit product (`mul_q12`), and the reverb's lines
+  call the split with their 16-bit factor directly. Whether the FM-1 has the room is its CPU readout's to say.
+  tools/build.py checks the firmware for good: a function with a 64-bit multiply has no loads.
+- **Not taken yet, to measure first on the FM-1**: (1) The flash's code runs through an instruction cache of 32 KiB
+  that both cores share; the render, the parts' job and the reverb are more than that. M-VAVE's firmware takes 7 of
+  the 8 data cache ways as 28 KiB of RAM (felucca-bsp fm1_cache_ram.h), room for the hottest code. (2) fm1_perf.h's
+  counters (cycles, and the cycles spent waiting for instruction fetches) would say whether the cache is it; since
+  2026-11-21 they are known to need DBG_CON's bits 0-2 set behind the debug unlock, and whether that is safe while
+  the app runs is not known.
 
 ## Engineering process decisions
 

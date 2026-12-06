@@ -10,4 +10,6 @@
   in the commit message; they stay close to upstream.
 - Audio callback (`mello_audio_render`): no flash, no unbounded loops, no 64-bit division; fixed point stays in range
   (a `q15mul` of two full-scale values overflows).
+- A 64-bit product only through `mello_mul64.h` (`mul64`, `mac64`, `mul64_shr`, ...), never `(int64_t)a * b` inline:
+  at 360 MHz an inlined one among loads can flip a register's bit (DECISIONS "On a real FM-1"; `./build.sh` fails).
 - Never install a package on the FM-1, push, or tag a release without asking.

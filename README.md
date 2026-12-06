@@ -522,7 +522,7 @@ make emu PKG=build/skurkymello-0.5-f60.fwsc   # a package on fm1-emu: played and
 
 One change, `make test`, `make format`, commit. The target build checks what the host cannot: RAM, the pools and the
 package. Audio code keeps to the rules in CLAUDE.md: no flash, no unbounded loops, no 64-bit division in the audio
-callback, fixed point in range.
+callback, fixed point in range, 64-bit products only through `mello_mul64.h` (the build checks it).
 
 ### Build the firmware
 

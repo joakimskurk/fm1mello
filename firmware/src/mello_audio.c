@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 /* Copyright (C) 2026 joakimskurk */
 #include "mello_audio.h"
+#include "mello_mul64.h"
 
 #define Q15_ONE 32767
 #define Q24_ONE (32767 << 8)
@@ -288,8 +289,7 @@ static inline int32_t q15mul_tz(int32_t a, int32_t b)
 }
 static inline int32_t q15mul_tz64(int32_t a, int32_t b)
 {
-    int64_t p = (int64_t)a * b;
-    return (int32_t)((p + ((p >> 63) & 32767)) >> 15);
+    return mul_tz(a, b, 15u);
 }
 static inline int32_t shr_tz(int32_t x, uint32_t k) /* x / 2^k towards zero, as C's divide */
 {
@@ -300,13 +300,13 @@ static inline int32_t mul_q12(int32_t x, int32_t g)
 {
     /* towards zero, as a divide: a floor held a -1 LSB in every tail for ever, and put -1/2 LSB of DC into the
      * reverb (+4 dB at 62 Hz in its tail); rounding biased the tail's last bits the other way (+2 dB) */
-    int64_t p = (int64_t)x * g;
-    return (int32_t)(p >= 0 ? p >> 12 : -((-p) >> 12));
+    if ((uint32_t)x + 0x3FFFFu < 0x7FFFFu && (uint32_t)g < 0x2000u)
+        return shr_tz(x * g, 12u); /* |x| < 2^18, 0 <= g < 2^13: |x g| < 2^31, one 32-bit product */
+    return mul_tz(x, g, 12u);
 }
 static inline int32_t mul_q15w(int32_t x, int32_t g)
 {
-    int64_t p = (int64_t)x * g;
-    return (int32_t)(p >= 0 ? p >> 15 : -((-p) >> 15));
+    return mul_tz(x, g, 15u);
 }
 #define mul_q12_fb mul_q12
 static inline int32_t permille_q12(int32_t p)
@@ -336,7 +336,7 @@ static uint32_t semi_ratio_q16(int32_t q8)
 }
 static uint32_t inc_times(uint32_t inc, uint32_t ratio_q16)
 {
-    uint64_t v = ((uint64_t)inc * ratio_q16) >> 16;
+    uint64_t v = mulu64(inc, ratio_q16) >> 16;
     return v > 0x7FFFFFFFu ? 0x7FFFFFFFu : (uint32_t)v; /* below Nyquist's 2^31 */
 }
 /* An increment that FM has pushed through zero runs the phase backwards; the band-limiting wants its size. */
@@ -422,7 +422,7 @@ static void tone_curve_tick(int32_t *level, int32_t *step, int32_t *target, uint
 {
     if (*curve_left) {
         int32_t d = *level - *target;
-        *level = *target + (int32_t)(((int64_t)d * (int64_t)*coeff) >> 31);
+        *level = *target + mul64_shr(d, (int32_t)*coeff, 31); /* (the table under 2^31) */
         if (--*curve_left == 0u) {
             uint32_t n = *linear_left ? *linear_left : 1u;
             *step = (*target - *level) / (int32_t)n;
@@ -444,8 +444,7 @@ static void tone_attack_begin(int32_t *level, int32_t *step, int32_t *target, ui
 {
     uint32_t n = ms_samples(ms);
     (void)coeff;
-    if (*level > 0 && *level < Q24_ONE)
-        n = (uint32_t)(((uint64_t)n * (uint32_t)(Q24_ONE - *level)) / Q24_ONE);
+    if (*level > 0 && *level < Q24_ONE) n = (uint32_t)(mulu64(n, (uint32_t)(Q24_ONE - *level)) / Q24_ONE);
     if (n < 1u) n = 1u;
     *curve_left = 0u;
     *linear_left = 0u;
@@ -542,7 +541,7 @@ static void sub_attack(MelloAudio *a, uint8_t note, uint8_t vel, bool seq, bool 
     /* Tone.Envelope shortens a retrigger attack by the already-reached level. */
     attack_n = ms_samples(3u);
     if (a->sub.env_q24 > 0 && a->sub.env_q24 < Q24_ONE)
-        attack_n = (uint32_t)(((uint64_t)attack_n * (uint32_t)(Q24_ONE - a->sub.env_q24)) / Q24_ONE);
+        attack_n = (uint32_t)(mulu64(attack_n, (uint32_t)(Q24_ONE - a->sub.env_q24)) / Q24_ONE);
     if (attack_n < 1u) attack_n = 1u;
     a->sub.env_curve_left = 0u;
     a->sub.env_linear_left = 0u;
@@ -592,7 +591,7 @@ static int32_t drum_noise(MelloAudio *a)
 /* The phase increment pushed up by an envelope: inc x (1 + m), m Q24. */
 static uint32_t drum_bend(uint32_t inc, int32_t m)
 {
-    return inc + (uint32_t)(((uint64_t)inc * (uint32_t)m) >> 24);
+    return inc + mulu64_shr(inc, (uint32_t)m, 24);
 }
 /* A Hz as the state-variable filter's f, Q15 (2 pi fc / fs), within its stable range. */
 static int32_t drum_svf_f(uint32_t hz, uint32_t ratio_q16)
@@ -604,9 +603,9 @@ static int32_t drum_svf_f(uint32_t hz, uint32_t ratio_q16)
 static int32_t drum_svf(MelloAudioDrumVoice *d, int32_t x, int32_t f, int32_t *hp)
 {
     int32_t h;
-    d->lp = clamp32(d->lp + (int32_t)(((int64_t)f * d->bp) >> 15), -524288, 524287);
-    h = x - d->lp - (int32_t)(((int64_t)d->damp * d->bp) >> 15);
-    d->bp = clamp32(d->bp + (int32_t)(((int64_t)f * h) >> 15), -524288, 524287);
+    d->lp = clamp32(d->lp + mul_fl(f, d->bp, 15), -524288, 524287);
+    h = x - d->lp - mul_fl(d->damp, d->bp, 15);
+    d->bp = clamp32(d->bp + mul_fl(f, h, 15), -524288, 524287);
     if (hp) *hp = h;
     return d->bp;
 }
@@ -724,17 +723,17 @@ static void drum_hit(MelloAudio *a, const MelloEvent *e)
  * hits; a kick's peak ~1.4 dB rounder; never past full scale. */
 static int32_t drum_glue(int32_t s)
 {
-    int32_t x = clamp32(s * 3 / 2, -65535, 65535), q = (int32_t)(((int64_t)x * x) >> 16);
-    return (x - (int32_t)(((int64_t)q * x) >> 16) / 3) * 2 / 3;
+    int32_t x = clamp32(s * 3 / 2, -65535, 65535), ax = x < 0 ? -x : x, q = mulu_fl(ax, (uint32_t)ax, 16u);
+    return (x - mulu_fl(x, (uint32_t)q, 16u) / 3) * 2 / 3; /* (q under 2^16) */
 }
 /* The kit's DRIVE (up to 8x, and FOLD's 4x more) into a soft clip, crossed by FOLD with a fold: past full scale the
  * wave turns back (a triangle, no loop). Its level is held by drum_makeup_q12 (drums_makeup), not here. */
 static int32_t drum_drive(int32_t x, uint16_t drive, uint16_t fold, int32_t fold_q12)
 {
-    int32_t y = (int32_t)(((int64_t)x * (1024 + (int32_t)drive * 7 + (int32_t)fold * 4)) >> 10), c, q, u, out;
+    int32_t y = mulu_fl(x, 1024u + drive * 7u + fold * 4u, 10u), c, q, u, out;
     c = clamp32(y, -65535, 65535);
-    q = (int32_t)(((int64_t)c * c) >> 16);
-    out = c - (int32_t)(((int64_t)q * c) >> 16) / 3; /* the soft clip, to +-43690 */
+    q = mulu_fl(c < 0 ? -c : c, (uint32_t)(c < 0 ? -c : c), 16u);
+    out = c - mulu_fl(c, (uint32_t)q, 16u) / 3; /* the soft clip, to +-43690 */
     if (fold) {
         u = (y + 32768) & 0x1FFFF; /* 0 .. 131071: up, then back down */
         if (u >= 65536) u = 131071 - u;
@@ -769,12 +768,12 @@ static void drum_voices(MelloAudio *a, uint32_t s, int32_t out[3])
         if (d->hold_s)
             --d->hold_s;
         else
-            d->env -= (int32_t)(((int64_t)d->env * d->k) >> 24);
+            d->env -= mul64_shr(d->env, d->k, 24);
         if (v == MELLO_DRUM_SNARE && !d->gated && d->env < (1 << 21))
             d->k <<= 2, d->gated = 1u; /* the gate */
-        if (d->pk) d->penv -= (int32_t)(((int64_t)d->penv * d->pk) >> 24);
+        if (d->pk) d->penv -= mul64_shr(d->penv, d->pk, 24);
         if (d->ck) {
-            d->cenv -= (int32_t)(((int64_t)d->cenv * d->ck) >> 24);
+            d->cenv -= mul64_shr(d->cenv, d->ck, 24);
             if (d->cenv < 16384) d->cenv = 0, d->ck = 0; /* -60 dB: done */
         }
         if (d->env < 2048) {
@@ -797,11 +796,11 @@ static void drum_voices(MelloAudio *a, uint32_t s, int32_t out[3])
             y = q15mul(clamp32(y, -32767, 32767), g);
             break;
         case MELLO_DRUM_SNARE: {
-            int32_t f = d->f + (int32_t)(((int64_t)d->f * 3 * d->cenv) >> 24),
-                    fmax = (65536 - d->damp) * 3 / 4;
+            int32_t f = d->f + mul64_shr(d->f * 3, d->cenv, 24), /* (f under 36001) */
+                fmax = (65536 - d->damp) * 3 / 4;
             int32_t zap = drum_svf(d, drum_noise(a), f < fmax ? f : fmax, 0);
             /* the 1/Q + 9000 passes 32767 below TONE ~50%: with the noise at 65535, past a q15mul's range */
-            y = (int32_t)(((int64_t)clamp32(zap, -65535, 65535) * (d->damp + 9000)) >> 15);
+            y = mul_fl(clamp32(zap, -65535, 65535), (d->damp + 9000), 15);
             if (d->pk) { /* the body, until it is down 60 dB; twice the weight it had */
                 d->ph[0] += drum_bend(d->inc[0], d->cenv >> 1);
                 y += q15mul(osc_sample(MELLO_WAVE_SINE, d->ph[0], 0u, 0u), d->penv >> 9);
@@ -819,7 +818,7 @@ static void drum_voices(MelloAudio *a, uint32_t s, int32_t out[3])
                 tick = q15mul(osc_sample(MELLO_WAVE_SINE, d->ph[0], 0u, 0u), d->cenv >> 9);
             }
             /* TONE: noise .. tick; tick * 2 - y reaches 98301, past a q15mul's range: widened, floored as one */
-            y = y + (int32_t)(((int64_t)(tick * 2 - y) * ((int32_t)c->tone * 32)) >> 15);
+            y = y + mul_fl((tick * 2 - y), ((int32_t)c->tone * 32), 15);
             y = q15mul(clamp32(y, -32767, 32767), g);
             break;
         }
@@ -830,7 +829,8 @@ static void drum_voices(MelloAudio *a, uint32_t s, int32_t out[3])
                 d->ph[1] += d->inc[1];
                 m = SINE_Q15[(uint8_t)(d->ph[1] >> 24)];
                 d->ph[0] += d->inc[0];
-                y = SINE_Q15[(uint8_t)((d->ph[0] + (uint32_t)((int64_t)m * (d->penv >> 8))) >> 24)];
+                y = SINE_Q15[(uint8_t)((d->ph[0] + (uint32_t)m * (uint32_t)(d->penv >> 8)) >>
+                                       24)]; /* (the low 32 bits) */
                 break;
             }
             case MELLO_GLITCH_CHIRP: {
@@ -1154,12 +1154,12 @@ static void chord_control(MelloAudio *a, int32_t mod_cut)
     for (i = 0u; i < MELLO_CHORD_AUDIO_VOICES; ++i) {
         int32_t e = v->venv[i];
         if (v->vstage[i] == 1u) {
-            e += (int32_t)(((int64_t)(CHORD_OVERSHOOT - e) * v->k_att) >> 24);
+            e += mul64_shr((CHORD_OVERSHOOT - e), v->k_att, 24);
             if (e >= 1 << 24) e = 1 << 24, v->vstage[i] = 2u;
         } else if (v->vstage[i] == 2u)
-            e += (int32_t)(((int64_t)(v->sus_q24 - e) * v->k_dec) >> 24);
+            e += mul64_shr((v->sus_q24 - e), v->k_dec, 24);
         else if (v->vstage[i] == 3u) {
-            e -= (int32_t)(((int64_t)e * v->k_rel) >> 24);
+            e -= mul64_shr(e, v->k_rel, 24);
             if (e < 4096) e = 0, v->vstage[i] = 0u;
         } else
             e = 0;
@@ -1171,19 +1171,19 @@ static void chord_control(MelloAudio *a, int32_t mod_cut)
     v->env_q24 = peak;
     if (!peak) v->env_stage = MELLO_ENV_OFF;
     if (v->fstage == 1u) {
-        v->fenv += (int32_t)(((int64_t)(CHORD_OVERSHOOT - v->fenv) * v->k_fatt) >> 24);
+        v->fenv += mul64_shr((CHORD_OVERSHOOT - v->fenv), v->k_fatt, 24);
         if (v->fenv >= 1 << 24) v->fenv = 1 << 24, v->fstage = 2u;
     } else
-        v->fenv -= (int32_t)(((int64_t)v->fenv * v->k_fdec) >> 24);
+        v->fenv -= mul64_shr(v->fenv, v->k_fdec, 24);
     /* CUT 0..1000 = 60 Hz .. 6.4 kHz (81 semitones), the envelope up to 48 more, LINK as far as the lead's CUTOFF
      * from its middle; counted from 960 Hz (semi_ratio_q16 reaches +-48 semitones) */
-    q8 = (int32_t)c->cut * 20736 / 1000 +
-         (int32_t)(((int64_t)v->fenv * ((int32_t)c->fenv * 12288 / 1000)) >> 24) - 48 * 256;
+    q8 =
+        (int32_t)c->cut * 20736 / 1000 + mul64_shr(v->fenv, ((int32_t)c->fenv * 12288 / 1000), 24) - 48 * 256;
     if (c->link) q8 += ((int32_t)a->config.filter_cut - 500) * 235 / 10;
     q8 += mod_cut * 20736 / 1000; /* DOT's MOD and EVOLVE's routes on C.CUT, as CUT's range */
     if (q8 > 33 * 256) q8 = 33 * 256;
-    w = (int32_t)(((int64_t)semi_ratio_q16(q8) * 4482) >> 16); /* 2 pi fc / fs, Q15 */
-    w -= (int32_t)((((int64_t)w * w >> 15) * w) >> 15) / 24;   /* 2 sin(w / 2) */
+    w = mul_fl(semi_ratio_q16(q8), 4482, 16);    /* 2 pi fc / fs, Q15 */
+    w -= mul_fl(mul_fl(w, w, 15u), w, 15u) / 24; /* 2 sin(w / 2) */
     v->f_q15 = clamp32(w, 40, 29000);
     v->damp_q15 =
         65536 - (int32_t)c->res * 62000 / 1000; /* damping 2 (RES 0) .. 0.1: just short of whistling */
@@ -1210,9 +1210,9 @@ static void chord_render(MelloAudio *a, int32_t mod_cut, int32_t *out_l, int32_t
         x = q15mul(clamp32(x, -65535, 65535), norm[3]);
     /* the filter: a state variable low-pass (Chamberlin), 12 dB */
     x = clamp32(x, -65535, 65535);
-    v->lp = clamp32(v->lp + (int32_t)(((int64_t)v->f_q15 * v->bp) >> 15), -262143, 262143);
-    hp = x - v->lp - (int32_t)(((int64_t)v->damp_q15 * v->bp) >> 15);
-    v->bp = clamp32(v->bp + (int32_t)(((int64_t)v->f_q15 * hp) >> 15), -262143, 262143);
+    v->lp = clamp32(v->lp + mul_fl(v->f_q15, v->bp, 15), -262143, 262143);
+    hp = x - v->lp - mul_fl(v->damp_q15, v->bp, 15);
+    v->bp = clamp32(v->bp + mul_fl(v->f_q15, hp, 15), -262143, 262143);
     x = clamp32(v->lp, -65535, 65535);
     /* ~120 Hz high-pass: the chords leave the bass to the sub */
     hp = q15mul(32210, clamp32(v->hp_y1 + x - v->hp_x1, -65535, 65535));
@@ -1380,12 +1380,12 @@ static int32_t sub_svf(MelloAudio *a, int32_t x)
     MelloAudioSubVoice *s = &a->sub;
     const MelloAudioBassVoice *b = &a->bass_config;
     int32_t h;
-    s->fenv -= (int32_t)(((int64_t)s->fenv * s->fenv_k) >> 24);
+    s->fenv -= mul64_shr(s->fenv, s->fenv_k, 24);
     if (!s->svf_ctl--) {
         int32_t q8 = (int32_t)a->sub_config.cut * 17766 / 1000 /* 69.4 semitones over CUT */
-                     + (int32_t)(((int64_t)((int32_t)b->env * 12288 / 1000) * s->fenv) >> 24);
+                     + mul64_shr(((int32_t)b->env * 12288 / 1000), s->fenv, 24);
         uint32_t hz;
-        if (s->accent) q8 += (int32_t)(((int64_t)((int32_t)b->accent * 6144 / 1000) * s->fenv) >> 24);
+        if (s->accent) q8 += mul64_shr(((int32_t)b->accent * 6144 / 1000), s->fenv, 24);
         s->fenv_k = (int32_t)(2625000u / (b->env_decay_ms < 20u ? 20u : b->env_decay_ms));
         if (q8 > 96 * 256) q8 = 96 * 256;
         hz = (640u * semi_ratio_q16(q8 - 48 * 256)) >> 16; /* 40 Hz at 0 */
@@ -1394,14 +1394,12 @@ static int32_t sub_svf(MelloAudio *a, int32_t x)
         s->svf_damp = 45875 - (int32_t)b->res * 44000 / 1000;
         s->svf_ctl = 15u;
     }
-    s->svf_lp[0] =
-        clamp32(s->svf_lp[0] + (int32_t)(((int64_t)s->svf_f * s->svf_bp[0]) >> 15), -1048576, 1048575);
-    h = x - s->svf_lp[0] - (int32_t)(((int64_t)45875 * s->svf_bp[0]) >> 15);
-    s->svf_bp[0] = clamp32(s->svf_bp[0] + (int32_t)(((int64_t)s->svf_f * h) >> 15), -1048576, 1048575);
-    s->svf_lp[1] =
-        clamp32(s->svf_lp[1] + (int32_t)(((int64_t)s->svf_f * s->svf_bp[1]) >> 15), -1048576, 1048575);
-    h = s->svf_lp[0] - s->svf_lp[1] - (int32_t)(((int64_t)s->svf_damp * s->svf_bp[1]) >> 15);
-    s->svf_bp[1] = clamp32(s->svf_bp[1] + (int32_t)(((int64_t)s->svf_f * h) >> 15), -1048576, 1048575);
+    s->svf_lp[0] = clamp32(s->svf_lp[0] + mul_fl(s->svf_f, s->svf_bp[0], 15), -1048576, 1048575);
+    h = x - s->svf_lp[0] - mul_fl(45875, s->svf_bp[0], 15);
+    s->svf_bp[0] = clamp32(s->svf_bp[0] + mul_fl(s->svf_f, h, 15), -1048576, 1048575);
+    s->svf_lp[1] = clamp32(s->svf_lp[1] + mul_fl(s->svf_f, s->svf_bp[1], 15), -1048576, 1048575);
+    h = s->svf_lp[0] - s->svf_lp[1] - mul_fl(s->svf_damp, s->svf_bp[1], 15);
+    s->svf_bp[1] = clamp32(s->svf_bp[1] + mul_fl(s->svf_f, h, 15), -1048576, 1048575);
     return clamp32(s->svf_lp[1], -65535, 65535);
 }
 
@@ -1410,8 +1408,7 @@ static int32_t sub_biquad_step(int32_t x, const ToneSubBiquadCoeff *c, int32_t *
 {
     int64_t acc;
     int32_t y;
-    acc = (int64_t)c->b0 * x + (int64_t)c->b1 * (*x1) + (int64_t)c->b2 * (*x2) - (int64_t)c->a1 * (*y1) -
-          (int64_t)c->a2 * (*y2);
+    acc = mac64(mac64(mac64(mac64(mul64(c->b0, x), c->b1, *x1), c->b2, *x2), -c->a1, *y1), -c->a2, *y2);
     y = (int32_t)(acc >> 28);
     y = clamp32(y, -131071, 131071);
     *x2 = *x1;
@@ -1427,7 +1424,7 @@ static void main_filter_coeffs(MelloAudio *a, uint16_t cut, uint16_t res)
     uint16_t ci, ri, ci1, ri1;
     int32_t cf, rf;
     const ToneSubBiquadCoeff *t00, *t01, *t10, *t11;
-    int64_t v[5][4];
+    int32_t v[5][4]; /* (the table's values under 2^29: a difference of two fits) */
     uint8_t k;
     if (a->mf_coeff_valid && a->mf_cut == cut && a->mf_res == res && a->mf_mode == a->config.filter_mode)
         return;
@@ -1450,9 +1447,9 @@ static void main_filter_coeffs(MelloAudio *a, uint16_t cut, uint16_t res)
     v[4][0] = t00->a2, v[4][1] = t01->a2, v[4][2] = t10->a2, v[4][3] = t11->a2;
     for (k = 0u; k < 5u; ++k) {
         /* Only multiplies: no 64-bit division on the target. 1/10 and 1/50 as 6554/65536 and 1311/65536. */
-        int64_t lo = v[k][0] + (((v[k][1] - v[k][0]) * cf * 6554) >> 16);
-        int64_t hi = v[k][2] + (((v[k][3] - v[k][2]) * cf * 6554) >> 16);
-        a->mf_coeff[k] = (int32_t)(lo + (((hi - lo) * rf * 1311) >> 16));
+        int64_t lo = v[k][0] + (mul64(v[k][1] - v[k][0], cf * 6554) >> 16);
+        int64_t hi = v[k][2] + (mul64(v[k][3] - v[k][2], cf * 6554) >> 16);
+        a->mf_coeff[k] = (int32_t)(lo + (mul64((int32_t)(hi - lo), rf * 1311) >> 16));
     }
     if (a->config.filter_mode != MELLO_FILTER_LP) {
         /* The other modes share the lowpass's poles (a1, a2) and so its cutoff and resonance; only the zeros
@@ -1480,8 +1477,8 @@ static void main_filter_coeffs(MelloAudio *a, uint16_t cut, uint16_t res)
  * to tools/build.py's check.) */
 static int32_t main_biquad_step(const int32_t *c, int32_t *s, int32_t x)
 {
-    int64_t acc = (int64_t)c[0] * x + (int64_t)c[1] * s[0] + (int64_t)c[2] * s[1] - (int64_t)c[3] * s[2] -
-                  (int64_t)c[4] * s[3];
+    int64_t acc =
+        mac64(mac64(mac64(mac64(mul64(c[0], x), c[1], s[0]), c[2], s[1]), -c[3], s[2]), -c[4], s[3]);
     /* Rounded, not floored: a floored >> 28 leaves a DC limit cycle of a few LSB in the tails. */
     int32_t y = clamp32((int32_t)((acc + (1 << 27)) >> 28), -(1 << 21), 1 << 21);
     s[1] = s[0];
@@ -1503,7 +1500,7 @@ static int16_t tone_distortion_point(uint16_t amount, uint16_t index)
     uint32_t k = (uint32_t)amount / 10u;
     uint32_t x = index >= 256u ? 32767u : (uint32_t)index * 128u;
     uint32_t den = PI_Q16 + k * x * 2u;
-    uint64_t num = (uint64_t)(3u + k) * x * DEG20_Q16;
+    uint64_t num = mulu64((3u + k) * x, DEG20_Q16); /* ((3 + k) x under 2^24) */
     uint32_t y = den ? (uint32_t)((num + den / 2u) / den) : 0u;
     if (y > 32767u) y = 32767u;
     return (int16_t)y;
@@ -1637,8 +1634,8 @@ static void drives_makeup(MelloAudio *a)
 static uint16_t reverb_feedback_q15(uint32_t loop_samples, uint16_t decay_ms)
 {
     uint32_t d = decay_ms < 400u ? 400u : decay_ms > 60000u ? 60000u : decay_ms;
-    uint32_t x = (uint32_t)(((uint64_t)5133u * loop_samples + d / 2u) / d);
-    uint32_t x2 = (uint32_t)(((uint64_t)x * x + 32768u) / (2u * 32768u));
+    uint32_t x = (uint32_t)((mulu64(5133u, loop_samples) + d / 2u) / d);
+    uint32_t x2 = (uint32_t)((mulu64(x, x) + 32768u) / (2u * 32768u));
     uint32_t den = 32768u + x + x2;
     uint32_t fb = (uint32_t)(((uint64_t)32768u * 32768u + den / 2u) / den);
     if (fb > 32720u) fb = 32720u;
@@ -1822,8 +1819,8 @@ static void oliverb_settings(MelloAudio *a)
     g = (reverb_feedback_q15(half * RV3_RATE_DIV, f->reverb_decay_ms) * OLIVERB_MAKEUP) >> 15;
     /* RATE^6 without a 64-bit divide: RATE^3 in Q30 (2^30 / 10^9 = 1125900 / 2^20), squared */
     r3 = r * r * r;
-    q30 = (uint32_t)(((uint64_t)r3 * 1125900u) >> 20);
-    slope = (uint32_t)(((((uint64_t)q30 * q30) >> 30) * OLIVERB_SLOPE_MAX) >> 30);
+    q30 = mulu64_shr(r3, 1125900u, 20);
+    slope = mulu64_shr(mulu64_shr(q30, q30, 30), OLIVERB_SLOPE_MAX, 30);
     mello_oliverb_set(&a->oliverb, (int32_t)size_q16, (int32_t)((dif * 16384u + 9830400u) / 1000u),
                       (int32_t)(g > 32740u ? 32740u : g), OLIVERB_IN_GAIN, OLIVERB_LP, OLIVERB_HP,
                       (int32_t)(sw * OLIVERB_SWING_Q16 / 100u), slope, st ? semi_ratio_q16(st * 256) : 65536u,
@@ -1976,8 +1973,8 @@ static void reverb_network(MelloAudio *a, int32_t send, int32_t *left, int32_t *
         y1 = rv3_rd(a, (uint32_t)off + rp1);
         /* First-order allpass interpolation, (eta + z^-1) / (1 + eta z^-1): flat in level, where linear
          * interpolation would dull the tail. */
-        y[i] = clamp32(q15mul_tz64(eta, y0) + y1 - q15mul_tz64(eta, a->reverb_mod_y[i]), -RV3_Q8_MAX,
-                       RV3_Q8_MAX);
+        y[i] = clamp32(muls_tz(y0, eta, 15u) + y1 - muls_tz(a->reverb_mod_y[i], eta, 15u), -RV3_Q8_MAX,
+                       RV3_Q8_MAX); /* (eta an int16: |eta| < 2^16, one factor small enough for 32 bits) */
         a->reverb_mod_y[i] = y[i];
         d[i] = y[i];
         sum += d[i];
@@ -1989,7 +1986,7 @@ static void reverb_network(MelloAudio *a, int32_t send, int32_t *left, int32_t *
 
     inj = q15mul_tz64(x * 256, 11585); /* ~1/sqrt(8): energy-controlled injection. */
     for (i = 0u; i < 8u; ++i) {
-        w = (inject_sign[i] > 0 ? inj : -inj) + q15mul_tz64(h[i], a->reverb_line_feedback_q15[i]);
+        w = (inject_sign[i] > 0 ? inj : -inj) + muls_tz(h[i], (int32_t)a->reverb_line_feedback_q15[i], 15u);
         pos = a->reverb_line_pos[i];
         off = a->reverb_line_offset[i];
         rv3_wr(a, (uint32_t)off + pos, w);
@@ -2023,7 +2020,8 @@ static void delay_fit(MelloAudio *a)
  * does (its 0.0005 a sample at 32 kHz is GLIDE 16%), the step's remainder kept. */
 static inline int32_t delay_glide(MelloAudio *a, int32_t target)
 {
-    int64_t p = (int64_t)(target - a->dly_glide_q8) * a->dly_glide_k + a->dly_glide_rem;
+    int64_t p =
+        mac64(a->dly_glide_rem, target - a->dly_glide_q8, (int32_t)a->dly_glide_k); /* (k under 2^25) */
     a->dly_glide_q8 += (int32_t)(p >> 24);
     a->dly_glide_rem = (uint32_t)(p & 0xFFFFFF);
     return a->dly_glide_q8;
@@ -2065,10 +2063,9 @@ static int32_t delay_read(MelloAudio *a, int32_t delay_q8, uint32_t pos, uint8_t
         /* The two one-poles' states in Q8, their output rounded: in Q0 the shift floored, a few LSB stayed in the
          * feedback for ever and the unit never counted as silent (autosave never ran; audio_silence_regression). */
         int32_t k = a->delay_lc_k;
-        lc[0] += (int32_t)(((int64_t)(d * 256 - lc[0]) * k) >>
-                           15); /* (* 256: a shift of a negative is undefined) */
+        lc[0] += mul_fl((d * 256 - lc[0]), k, 15); /* (* 256: a shift of a negative is undefined) */
         d -= (lc[0] + 128) >> 8;
-        lc[1] += (int32_t)(((int64_t)(d * 256 - lc[1]) * k) >> 15);
+        lc[1] += mul_fl((d * 256 - lc[1]), k, 15);
         d -= (lc[1] + 128) >> 8;
     }
     return d;
@@ -2105,7 +2102,7 @@ static inline int32_t dlyfx_diffuse(MelloAudio *a, int32_t x)
         a->dfx_ap_pos[k] = (uint16_t)(p + 1u >= DLYFX_AP_LEN[k] ? 0u : p + 1u);
         m += DLYFX_AP_LEN[k];
     }
-    return tz15_64((int64_t)x * (32768 - a->dfx_amount_q15) + (int64_t)acc * a->dfx_amount_q15);
+    return tz15_64(mac64(mul64(x, 32768 - a->dfx_amount_q15), acc, a->dfx_amount_q15));
 }
 /* the shifter's line at offset off (Q16 samples back), between two points (0.5-f128: Clouds reads four, Hermite's,
  * which took the core half the shifter's time). The line is 16-bit, so x0 (1 - t) + x1 t is under 2^31 and its cut
@@ -2219,7 +2216,7 @@ static int32_t frz_loop(MelloAudio *a, int32_t tap)
         int32_t g = (int32_t)(a->frz_n << 7), t;
         tail = rev ? start - 256 - o : end + o;
         t = a->frz_first ? tap : frz_at(a, tail);
-        x = tz15_64((int64_t)x * g + (int64_t)t * (32768 - g));
+        x = tz15_64(mac64(mul64(x, g), t, 32768 - g));
     }
     if (++a->frz_n >= a->frz_len_n) a->frz_n = 0u, a->frz_first = false, frz_size(a);
     return x;
@@ -2307,7 +2304,7 @@ static int32_t delay_tick(MelloAudio *a, int32_t send, int32_t dly_fb, int32_t d
     else { /* FREEZE off: the tap back over the loop (before HI CUT), the writing with it */
         int32_t g = (int32_t)(FRZ_XF - a->frz_out) << 7;
         d = delay_read(a, delay_q8, a->delay_pos, a->delay_hr_phase, a->delay_lc);
-        d = tz15_64((int64_t)d * g + (int64_t)frz_loop(a, 0) * (32768 - g));
+        d = tz15_64(mac64(mul64(d, g), frz_loop(a, 0), 32768 - g));
         if (--a->frz_out == 0u) a->frz_play = false;
         if (a->fx.delay_pingpong) {
             r = delay_read(a, delay_q8 * 2, a->delay_pos, a->delay_hr_phase, a->delay_lc_r);
@@ -2480,11 +2477,11 @@ static void comp_step(MelloAudio *a, int32_t *l, int32_t *r)
     int32_t m = (*l + *r) / 2, d;
     m = clamp32(m, -131071, 131071); /* (4x full scale is plenty for its ear; and x16 stays clear of the ROM's
                                       * addresses, which tools/build.py's checker rejects as constants) */
-    a->comp_hp_q4 += (int32_t)(((int64_t)(m * 16 - a->comp_hp_q4) * COMP_HP_Q15) >> 15);
+    a->comp_hp_q4 += mul_fl((m * 16 - a->comp_hp_q4), COMP_HP_Q15, 15);
     m = m * 16 - a->comp_hp_q4; /* Q4, high-passed */
     if (m < 0) m = -m;
     d = m - a->comp_env_q4;
-    a->comp_env_q4 += (int32_t)(((int64_t)d * (d > 0 ? COMP_ATT_Q20 : COMP_REL_Q20)) >> 20);
+    a->comp_env_q4 += mul64_shr(d, (d > 0 ? COMP_ATT_Q20 : COMP_REL_Q20), 20);
     if (!a->comp_n) { /* the block's gain */
         int32_t x = (a->comp_env_q4 > 16 ? log2_q8((uint32_t)a->comp_env_q4) : 0) - log2_q8(COMP_T << 4) +
                     COMP_KNEE / 2,
@@ -2495,8 +2492,8 @@ static void comp_step(MelloAudio *a, int32_t *l, int32_t *r)
     }
     a->comp_n = (uint8_t)((a->comp_n + 1u) & 15u);
     a->comp_g += a->comp_step;
-    *l = (int32_t)(((int64_t)*l * a->comp_g) >> 15);
-    *r = (int32_t)(((int64_t)*r * a->comp_g) >> 15);
+    *l = mul_fl(*l, a->comp_g, 15);
+    *r = mul_fl(*r, a->comp_g, 15);
 }
 /* The look-ahead limiter: a sample's gain to stay under -1 dBFS is held for the look-ahead and averaged over it, so
  * the gain is down by the time the sample (delayed as long) goes out: no attack's edge, no clip. Then it lets go
@@ -2519,8 +2516,8 @@ static void limiter_step(MelloAudio *a, int32_t *l, int32_t *r)
     a->la_line[0][p] = *l, a->la_line[1][p] = *r;
     a->la_pos = (uint8_t)((p + 1u) & (MELLO_LA_N - 1u));
     g = a->la_sum / (int32_t)MELLO_LA_N;
-    *l = (int32_t)(((int64_t)ol * g) >> 15);
-    *r = (int32_t)(((int64_t)or_ * g) >> 15);
+    *l = mul_fl(ol, g, 15);
+    *r = mul_fl(or_, g, 15);
 }
 static uint32_t config_update_begin(MelloAudio *a)
 {
@@ -2652,15 +2649,13 @@ static void apply_pending(MelloAudio *a)
         a->lfo_filter_span_q15 = (80 + (int32_t)s->lfo_depth * 920 / 1000) * 32768 / 1000;
         a->lfo_pitch_cents = 80 + (int32_t)s->lfo_depth * 620 / 1000;
         a->lfo_pwm_swing = (int32_t)s->lfo_depth * 420 / 1000;
-        a->key_track_q15 = (int32_t)(((int64_t)s->key_track * 109 * 32768) / 2560000);
+        a->key_track_q15 = (int32_t)s->key_track * 109 * 8 / 625; /* x 32768 / 2560000, both / 4096 */
         a->osc2_q8_base = s->osc2_semi * 256 + s->osc2_fine * 256 / 100;
         a->osc2_mix_q15 = (int32_t)s->osc2_mix * 32768 / 1000;
         a->lead.osc2_r2 = 0u; /* taken again at the next sample */
         /* 2 pi f / fs, Q15: f = 20 Hz x 100^(lowcut / 1000), counted from 320 Hz (48 semitones up) */
         a->delay_lc_k =
-            (int32_t)(((int64_t)semi_ratio_q16((int32_t)a->fx.delay_lowcut * 797 * 256 / 10000 - 48 * 256) *
-                       1494) >>
-                      16);
+            mul_fl(semi_ratio_q16((int32_t)a->fx.delay_lowcut * 797 * 256 / 10000 - 48 * 256), 1494, 16);
         a->drum_level_q12 =
             (int32_t)a->drum_config.level * 4096 / 3000; /* LEVEL 70%: a little over the lead */
         a->drum_fold_q12 = permille_q12(a->drum_config.fold);
@@ -2924,7 +2919,7 @@ static void perf2_step(MelloAudio *a, int32_t *l, int32_t *r)
     /* (pluck_q24: how far down, 0 open; Q24, so 400 ms is a step of 951 and not lost to rounding as it was in Q12,
      * where every amount under ~80% died alike in 93 ms) */
     if ((fx & MELLO_PERF_FX2_PLUCK) && !a->pluck_up)
-        a->pluck_q24 += (int32_t)(((int64_t)((1 << 24) - a->pluck_q24) * a->pluck_k) >> 24) + 1;
+        a->pluck_q24 += mul64_shr(((1 << 24) - a->pluck_q24), a->pluck_k, 24) + 1;
     else if (a->pluck_q24) {
         a->pluck_q24 = a->pluck_q24 > (62 << 12) ? a->pluck_q24 - (62 << 12) : 0; /* a note: up in 1.5 ms */
         if (!a->pluck_q24) a->pluck_up = false;
@@ -3414,14 +3409,14 @@ static void sweep_step(MelloAudio *a, int32_t *l, int32_t *r)
         f = a->sweep_f[k], mixq = a->sweep_mix[k];
         for (c = 0; c < 2; ++c) {
             int32_t *x = c ? r : l, *s = a->sweep_s[k][c], hp, y;
-            s[0] += (int32_t)(((int64_t)f * s[1]) >> 15);                       /* low */
-            hp = *x - s[0] - (int32_t)(((int64_t)SWEEP_DAMP_Q12 * s[1]) >> 12); /* high */
-            s[1] += (int32_t)(((int64_t)f * hp) >> 15);                         /* band */
+            s[0] += mul_fl(f, s[1], 15);                       /* low */
+            hp = *x - s[0] - mul_fl(SWEEP_DAMP_Q12, s[1], 12); /* high */
+            s[1] += mul_fl(f, hp, 15);                         /* band */
             s[0] = clamp32(s[0], -262143, 262143), s[1] = clamp32(s[1], -262143, 262143);
             y = k ? hp : s[0];
             if (!k && a->sweep_band) /* towards the band (with the damping's 1.25 back out of it) */
-                y += (int32_t)(((int64_t)(s[1] * 4 / 5 - y) * a->sweep_band) >> 12);
-            *x += (int32_t)(((int64_t)(y - *x) * mixq) >> 12);
+                y += mul_fl((s[1] * 4 / 5 - y), a->sweep_band, 12);
+            *x += mul_fl((y - *x), mixq, 12);
         }
     }
 }
@@ -3670,12 +3665,10 @@ void mello_audio_render(MelloAudio *a, int32_t *out, uint32_t frames, uint32_t s
             a->c_res_off = res_off;
             /* the lead's pitch (a Q16 ratio on its increment) and pulse width */
             if (mod_env && c->menv_target == MELLO_MENV_PITCH) /* +-24 semitones */
-                ratio = (uint32_t)(((uint64_t)ratio * semi_ratio_q16((mod_env * 6144) >> 15)) >> 16);
+                ratio = mulu64_shr(ratio, semi_ratio_q16((mod_env * 6144) >> 15), 16);
             if (mods && dmod[MELLO_DEST_PITCH]) /* +-12 semitones */
-                ratio = (uint32_t)(((uint64_t)ratio *
-                                    semi_ratio_q16((clamp32(dmod[MELLO_DEST_PITCH], -1000, 1000) * 3146) >>
-                                                   10)) >>
-                                   16);
+                ratio = mulu64_shr(
+                    ratio, semi_ratio_q16((clamp32(dmod[MELLO_DEST_PITCH], -1000, 1000) * 3146) >> 10), 16);
             if (mods && dmod[MELLO_DEST_PWM])
                 pwm = clamp32(pwm + ((dmod[MELLO_DEST_PWM] * 461) >> 10), 50, 950);
             a->c_lead_ratio = ratio;
@@ -3703,7 +3696,7 @@ void mello_audio_render(MelloAudio *a, int32_t *out, uint32_t frames, uint32_t s
             /* OSC 2's pitch offset */
             q8 = a->osc2_q8_base;
             if (c->lfo_on && c->lfo_target == MELLO_LFO_OSC2)
-                q8 += (int32_t)(((int64_t)lfo * c->lfo_depth * 393) >> 22);                  /* +-12 */
+                q8 += mul64_shr(lfo * (int32_t)c->lfo_depth, 393, 22);                       /* +-12 */
             if (mod_env && c->menv_target == MELLO_MENV_OSC2) q8 += (mod_env * 12288) >> 15; /* +-48 */
             if (mods) q8 += (clamp32(dmod[MELLO_DEST_OSC2], -1000, 1000) * 6291) >> 10;      /* +-24 */
             a->c_osc2_q8 = q8;
@@ -3718,7 +3711,7 @@ void mello_audio_render(MelloAudio *a, int32_t *out, uint32_t frames, uint32_t s
             uint16_t pwm = a->c_pwm;
             /* the step's own wave (RANDOM's WAVE), else the sound's */
             MelloWaveform w1 = a->lead.wave ? (MelloWaveform)(a->lead.wave - 1u) : a->config.osc_wave;
-            if (a->c_lead_ratio != 65536u) inc = (uint32_t)(((uint64_t)inc * a->c_lead_ratio) >> 16);
+            if (a->c_lead_ratio != 65536u) inc = mulu64_shr(inc, a->c_lead_ratio, 16);
             {
                 /* Grit and the Virus layer. Each part costs nothing while it is off, and the defaults are off:
                  * then this is the HTML's plain saw. */
@@ -3737,13 +3730,13 @@ void mello_audio_render(MelloAudio *a, int32_t *out, uint32_t frames, uint32_t s
                      * as rough as a high one; squared, so the low half of the knob is fine-grained. */
                     a->nfm_lp += (white - a->nfm_lp) >> 3;
                     /* 100% is the first version's 15% (feedback 2026-10-30: usable only up to there) */
-                    dev = ((a->nfm_lp * (int32_t)(((int64_t)nfm_amt * nfm_amt * 1546) >> 21)) >> 15) * 58000;
+                    dev = ((a->nfm_lp * ((nfm_amt * nfm_amt * 1546) >> 21)) >> 15) * 58000; /* (under 2^31) */
                 }
                 if (uni > 1u) {
                     /* Unison: detune spreads the oscillators up to +-60 cents (squared). Near 1 the ratio is
                      * 1 + c * ln2 / 1200 to within a cent, so no table: 2^-18 per unit, c * 151.4. */
                     int32_t det = a->c_det;
-                    int32_t d_q18 = (int32_t)(((int64_t)det * det * 9525) >> 20); /* cents * 151.4 */
+                    int32_t d_q18 = mul_fl(det * det, 9525, 16u) >> 4; /* cents * 151.4 */
                     int32_t step =
                         (int32_t)(((inc >> 14) * (uint32_t)d_q18) >> 4) / 3; /* a third of the spread */
                     int32_t sum = 0;
@@ -3779,14 +3772,13 @@ void mello_audio_render(MelloAudio *a, int32_t *out, uint32_t frames, uint32_t s
                     fm = a->c_fm;
                     v2 = inc2 + (uint32_t)dev;
                     if (fm) {
-                        int64_t d =
-                            ((int64_t)inc2 * q15mul(o1, (int32_t)(((int64_t)fm * fm * 34359) >> 20))) >> 13;
+                        int64_t d = mul64((int32_t)inc2, q15mul(o1, mul64_shr(fm * fm, 34359, 20))) >> 13;
                         v2 = (uint32_t)(int32_t)(d > 0x7FFFFFFF ? 0x7FFFFFFF
                                                                 : (d < -0x7FFFFFFF ? -0x7FFFFFFF : d)) +
                              v2;
                     }
                     if (c->osc2_sync && (int32_t)(inc + (uint32_t)dev) > 0 && a->lead.phase < before)
-                        a->lead.osc2_phase = (uint32_t)(((uint64_t)a->lead.phase * r2) >> 16);
+                        a->lead.osc2_phase = mulu64_shr(a->lead.phase, r2, 16);
                     else
                         a->lead.osc2_phase += v2;
                     o2 = tone_osc_sample(c->osc2_wave, a->lead.osc2_phase, inc_size(v2), pwm);
@@ -3834,7 +3826,7 @@ void mello_audio_render(MelloAudio *a, int32_t *out, uint32_t frames, uint32_t s
                                            &a->sub.biquad2_y1, &a->sub.biquad2_y2);
             }
             if (a->sub.accent && a->bass_config.accent) /* ACCENT: up to half again as loud */
-                filtered += (int32_t)(((int64_t)filtered * a->bass_config.accent) >> 11);
+                filtered += mul_fl(filtered, a->bass_config.accent, 11);
             if (a->sub_config.drive) {
                 /* Lightweight 2x approximation around Tone.WaveShaper oversample=2x. */
                 int32_t mid = a->sub.drive_prev + ((filtered - a->sub.drive_prev) >> 1);
@@ -3892,8 +3884,8 @@ void mello_audio_render(MelloAudio *a, int32_t *out, uint32_t frames, uint32_t s
             mix = clamp32(y, -65535, 65535);
         }
         if (a->duck_env) { /* DUCK (the kick's sidechain): the music dips at each kick, back over ~160 ms */
-            int32_t g = 32767 - (int32_t)(((int64_t)(a->duck_env >> 9) * a->drum_config.duck) / 1000);
-            a->duck_env -= (int32_t)(((int64_t)a->duck_env * 16406) >> 24);
+            int32_t g = 32767 - (a->duck_env >> 9) * (int32_t)a->drum_config.duck / 1000; /* (under 2^25) */
+            a->duck_env -= mul64_shr(a->duck_env, 16406, 24);
             if (a->duck_env < 4096) a->duck_env = 0;
             if (a->drum_config.duck) {
                 mix = q15mul(mix, g);

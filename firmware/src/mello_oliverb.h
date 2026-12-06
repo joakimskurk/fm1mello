@@ -38,6 +38,8 @@
 #define MELLO_OLIVERB_H
 #include <stdint.h>
 
+#include "mello_mul64.h"
+
 /* Its memory: a ring of this many samples (10329 used; not a power of two, so a compare at each read), each 16 bits
  * and 8 more under them. Clouds' 16 bits, cut towards zero at every write, lost up to a sample each: a quiet tail
  * died long before its time (a send 42 dB down rang a third as long as a loud one); with the accumulator's 8 bits
@@ -97,15 +99,11 @@ static inline int32_t olv_shr0(int32_t x, uint32_t k)
 {
     return (x + ((x >> 31) & (int32_t)((1u << k) - 1u))) >> k;
 }
-static inline int64_t olv_shr0_64(int64_t x, uint32_t k)
-{
-    return (x + ((x >> 63) & (int64_t)((1u << k) - 1u))) >> k;
-}
 /* a x b, Q15, towards zero (as the render's mul_q12): a floor holds -1 LSB in a loop for ever, and the tail never
  * ends (DECISIONS "Room to run"); towards zero every loop's error makes it smaller */
 static inline int32_t olv_q15(int32_t a, int32_t b)
 {
-    return (int32_t)olv_shr0_64((int64_t)a * b, 15u);
+    return mul_tz(a, b, 15u);
 }
 /* sin^2 (pi t / 2) = (1 - cos (pi t)) / 2, t Q16 (0 .. 65536): Parasites' raised cosine and grain window */
 static inline int32_t olv_raised_cos(int32_t t_q16, const int16_t sine_q15[256])
@@ -131,7 +129,7 @@ static inline int32_t olv_lfo_next(MelloOliverb *o, MelloOliverbLfo *l, const in
     l->phase += l->inc;
     if (l->phase > (1u << 24)) {
         /* the next glide: from where it is to a random point at least 30% of the way to the end it heads for */
-        int32_t rnd = 9830 + (int32_t)(((uint64_t)olv_rand(o) * 22938u) >> 32); /* 0.3 .. 1, Q15 */
+        int32_t rnd = 9830 + (int32_t)(mulu64(olv_rand(o), 22938u) >> 32); /* 0.3 .. 1, Q15 */
         l->phase -= 1u << 24;
         l->value = l->next;
         l->up = !l->up;
@@ -168,7 +166,7 @@ static inline int32_t olv_soft_limit(int32_t x) /* the accumulator's units in an
     if (i >= 256u)
         y = OLV_SOFT[256] * 1024;
     else
-        y = OLV_SOFT[i] * 1024 + (int32_t)(((int64_t)(OLV_SOFT[i + 1] - OLV_SOFT[i]) * 1024 * f) >> 17);
+        y = OLV_SOFT[i] * 1024 + mul64_shr((OLV_SOFT[i + 1] - OLV_SOFT[i]) * 1024, f, 17);
     return x < 0 ? -y : y; /* (Q13 x 1024: the accumulator's) */
 }
 
@@ -180,7 +178,7 @@ static inline int32_t olv_soft_limit(int32_t x) /* the accumulator's units in an
  * pass (the shimmer under unison) left it standing off zero: a DC let in for ever, 2 samples that never went. */
 static inline int32_t olv_hp(int32_t *s, int32_t *rem, int32_t x, int32_t k)
 {
-    int64_t p = (int64_t)(x - *s) * k + *rem;
+    int64_t p = mac64(*rem, x - *s, k);
     *s += (int32_t)(p >> 15);
     *rem = (int32_t)(p & 32767);
     return x - *s;
@@ -215,10 +213,10 @@ static inline int32_t olv_hermite(const MelloOliverb *o, uint8_t line, int32_t o
             x2 = OLV_RD(o, line, n + 2);
     int32_t c = olv_shr0(x1 - xm1, 1u), v = x0 - x1, w = c + v, a = w + v + olv_shr0(x2 - x0, 1u),
             b_neg = w + a;
-    int64_t y = olv_shr0_64((int64_t)a * t, 15u);
-    y = olv_shr0_64((y - b_neg) * t, 15u);
-    y = olv_shr0_64((y + c) * t, 15u);
-    return (int32_t)y + x0;
+    int32_t y = mulu_tz(a, (uint32_t)t, 15u); /* (each factor under 2^28: 24-bit samples) */
+    y = mulu_tz(y - b_neg, (uint32_t)t, 15u);
+    y = mulu_tz(y + c, (uint32_t)t, 15u);
+    return y + x0;
 }
 static inline int32_t olv_linear(const MelloOliverb *o, uint8_t line, int32_t off_q16)
 {
@@ -242,8 +240,7 @@ static inline uint32_t olv_div_shl(uint32_t n, uint32_t den, uint32_t shift)
 static inline int32_t olv_offset(const MelloOliverb *o, uint8_t line, int32_t lfo)
 {
     int32_t hi = (int32_t)(OLV_LEN[line] - 1u) << 16,
-            off = (int32_t)((((int64_t)(OLV_LEN[line] - 1u) * o->smooth) >> 8) +
-                            (((int64_t)lfo * o->mod_q16) >> 15));
+            off = mulu_fl(o->smooth, OLV_LEN[line] - 1u, 8u) + mul_fl(o->mod_q16, lfo, 15u);
     return off < (1 << 16) ? (1 << 16) : off > hi ? hi : off;
 }
 
@@ -298,13 +295,12 @@ static inline void mello_oliverb_step(MelloOliverb *o, int32_t in, int32_t *l, i
     int32_t acc, prev, apout, tri, ps_size, phase, half, g_main, g_ps;
     const int32_t kap = o->kap;
     o->wp = o->wp ? o->wp - 1u : MELLO_OLIVERB_LEN - 1u;
-    o->smooth +=
-        (int32_t)(((int64_t)(o->size_q16 * 256 - o->smooth) * 475) >> 15); /* 0.01 at 32 kHz: 0.0145 */
+    o->smooth += mul_fl((o->size_q16 * 256 - o->smooth), 475, 15); /* 0.01 at 32 kHz: 0.0145 */
 
     /* the shimmer's window: its length from SIZE (Parasites' 128 .. 3410 samples, scaled), its move worked out
      * every 16 steps (a divide), a raised cosine across it */
-    ps_size = (88 << 16) + (int32_t)(((int64_t)(2350 - 88) * o->smooth) >> 8); /* Q16 samples */
-    if (!(o->tick++ & 15u)) { /* (1 - ratio) / ps_size, Q24, towards zero */
+    ps_size = (88 << 16) + mul_fl((2350 - 88), o->smooth, 8); /* Q16 samples */
+    if (!(o->tick++ & 15u)) {                                 /* (1 - ratio) / ps_size, Q24, towards zero */
         int32_t d = 65536 - (int32_t)o->ratio_q16;
         uint32_t q = olv_div_shl((uint32_t)(d < 0 ? -d : d) << 12, (uint32_t)ps_size, 12u);
         o->ps_step = d < 0 ? -(int32_t)q : (int32_t)q;
@@ -314,7 +310,7 @@ static inline void mello_oliverb_step(MelloOliverb *o, int32_t in, int32_t *l, i
         uint32_t ph = o->ps_phase;                                             /* Q24 */
         int32_t t = (int32_t)((ph >= (1u << 23) ? (1u << 24) - ph : ph) >> 7); /* 2 (ph or 1 - ph), Q16 */
         tri = olv_raised_cos(t, sine_q15);
-        phase = (int32_t)(((int64_t)ph * ps_size) >> 24);
+        phase = mul64_shr(ph, ps_size, 24);
         half = phase + (ps_size >> 1); /* (ps_size > 0) */
         if (half >= ps_size) half -= ps_size;
     }
